@@ -1,0 +1,24 @@
+name = "kg-qiandao-worker"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# 发布版默认开启 workers.dev 子域名，方便快速试用；
+# 想只走自己的域名，就把它改成 false 并配置下面的 [[routes]]
+workers_dev = true
+preview_urls = false
+
+# 每 5 分钟检查一次：账号到达设定的签到时间且当天未执行过时自动签到
+[triggers]
+crons = ["*/5 * * * *"]
+
+# KV 数据库：保存账号 / 设备指纹 / 设置 / 日志 / 面板会话
+# 创建命令：npx wrangler kv namespace create KG_KV
+# ⚠️ 把下面的 id 换成你自己账号下的 id，否则部署会报找不到命名空间
+[[kv_namespaces]]
+binding = "KG_KV"
+id = "在此填入你自己的 KV 命名空间 ID"
+
+# 可选：绑定自定义域名（workers.dev 在国内常被 DNS 污染，长期使用建议绑定）
+# [[routes]]
+# pattern = "kg.example.com"
+# custom_domain = true

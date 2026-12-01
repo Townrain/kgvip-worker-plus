@@ -1,0 +1,12 @@
+node_modules/
+.wrangler/
+.dev.vars
+.env
+*.log
+.DS_Store
+
+# 本地私有配置（含真实 KV id、域名）与部署记录，禁止提交
+wrangler.prod.toml
+酷狗签到-部署信息.txt
+_deploy-creds.txt
+.zwork/

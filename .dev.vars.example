@@ -1,0 +1,14 @@
+# 复制为 .dev.vars 后用于本地开发（npx wrangler dev 会自动加载）
+# 线上请用 npx wrangler secret put 配置，不要把真实值提交到仓库
+# 下面全部是示例值，不是任何人的真实凭据
+
+ADMIN_PASSWORD=change-me-please
+# 强烈建议配置：用于加密 KV 中的账号 token 与 TOTP 密钥（未配置时账号 token 以明文保存）
+SECRET_KEY=please-change-me
+
+# 可选：配置后才能用邮箱验证码登录（Resend，免费 100 封/天）
+# RESEND_API_KEY=re_xxxxxxxxxxxxxxxxxxxx
+# 注意：Resend 默认发件人 onboarding@resend.dev 仅允许发给注册 Resend 的本人邮箱；
+# 如需发往其他邮箱，请绑定已验证域名并设置 EMAIL_FROM：
+# EMAIL_FROM=noreply@yourdomain.com
+# EMAIL_TO=you@example.com
