@@ -33,7 +33,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       # 手动触发时，CI 未必在这个 commit 上跑过（比如刚 push 完就点部署）。
       # 这里查一次 GitHub API：要求该 commit 的 CI 结论必须是 success。
