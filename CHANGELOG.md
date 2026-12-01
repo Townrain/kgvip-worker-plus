@@ -70,7 +70,21 @@
 - **`.github/workflows/deploy.yml`**：用 `workflow_run` 在 **CI 通过后**才部署（避免「测试红了代码已上线」），
   自动注入 KV id、部署后探活、失败时输出回滚路径
 - **`.github/dependabot.yml`**：npm 依赖每周、Actions 每月自动检查更新
-- 新增 GitHub Actions 徽章与 README「CI/CD」章节（含 3 个 Secrets 的配置说明）
+- 新增 GitHub Actions 徽章与 README「CI/CD」章节（含 4 个 Secrets 的配置说明）
+
+CI/CD 上线过程中，第一轮实跑就暴露了 5 个本地无法发现的问题，全部已修复：
+
+| # | 问题 | 现象 |
+|---|---|---|
+| 1 | Node 版本矩阵写错 | wrangler 4.17x 要求 Node ≥ 22.12.0，用 Node 20 直接报错。矩阵改为 22 + 24 |
+| 2 | RSA 测试跨版本不兼容 | Node 20/22 禁用 `RSA_PKCS1_PADDING` 私钥解密（CVE-2023-46809），Node 24 允许。改为纯 BigInt 实现 |
+| 3 | 一处测试断言写错 | 按签名块类型 0x01 断言，但加密块类型应为 0x02。实现是对的，测试写错了 |
+| 4 | KV id 注入丢失引号 | 写成 `id = xxxx` 而非 `id = "xxxx"`，TOML 解析失败导致部署报错 |
+| 5 | `quiet: true` 吞掉报错 | 部署失败时日志只有 "Action failed"，看不到任何原因 |
+
+另外补了一道**部署前安全守卫**：代码里「未配置 `ACCESS_PREFIX` 则关闭隐蔽入口」的默认值
+对公开仓库合理，但对已启用防护的实例，secret 丢失后下次部署会让面板静默重新暴露。
+守卫会在部署前查线上状态，若线上有而本次没有则**拒绝部署**。
 
 ### 修复：跨 Node 版本兼容
 
