@@ -57,6 +57,7 @@ jobs:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           KV_ID: ${{ secrets.KG_KV_NAMESPACE_ID }}
+          ACCESS_PREFIX: ${{ secrets.ACCESS_PREFIX }}
         run: |
           missing=0
           [ -z "$CF_TOKEN" ]   && { echo "::error::缺少 secret CLOUDFLARE_API_TOKEN"; missing=1; }
@@ -66,6 +67,42 @@ jobs:
             echo ''
             echo '配置方法见 README 的 CI/CD 章节'
             exit 1
+          fi
+
+      # ⚠️ 安全检查：防止「秘密入口被静默关闭」
+      #
+      # 代码里的逻辑是：没配置 ACCESS_PREFIX 时，隐蔽入口自动关闭（裸域名直接可进）。
+      # 对公开仓库来说这是合理默认值（别人 clone 下来就能用），
+      # 但对已经启用了防护的实例，如果这个 secret 意外丢失，
+      # 下一次部署就会让面板重新暴露在公网 —— 而且是静默发生的。
+      #
+      # 这里在部署前主动查一次线上是否已有 ACCESS_PREFIX：
+      #   - 线上有、本次也有   → 正常，继续部署
+      #   - 线上有、本次没有   → 拒绝部署（会降级掉防护）
+      #   - 线上没有           → 说明本来就没开，允许部署
+      - name: Guard against silently disabling access prefix
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ACCESS_PREFIX: ${{ secrets.ACCESS_PREFIX }}
+        run: |
+          API="https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/kg-qiandao-worker/secrets"
+          LIVE=$(curl -s -H "Authorization: Bearer $CF_TOKEN" "$API" \
+                 | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{
+                     try{const j=JSON.parse(s);const names=(j.result||[]).map(x=>x.name);
+                     console.log(names.includes('ACCESS_PREFIX')?'yes':'no')}catch{console.log('unknown')}
+                   })")
+          echo "线上已有 ACCESS_PREFIX: $LIVE"
+          if [ "$LIVE" = "yes" ] && [ -z "$ACCESS_PREFIX" ]; then
+            echo "::error::线上已启用隐蔽入口，但本次部署缺少 ACCESS_PREFIX secret，继续会关闭该防护"
+            echo ""
+            echo "请先在仓库 Settings → Secrets 里补上 ACCESS_PREFIX（值与你当前访问地址里的前缀一致），再重新部署。"
+            exit 1
+          fi
+          if [ "$LIVE" = "yes" ]; then
+            echo "::notice::隐蔽入口保持启用"
+          else
+            echo "::notice::线上未启用隐蔽入口，本次部署不会改变这一点"
           fi
 
       # 把 wrangler.toml 里的占位 id 换成真实 KV id
