@@ -67,8 +67,9 @@
   - `test`：Node 22 + 24 双版本矩阵跑全部 466 项测试，并校验**测试数量与 README 一致**
   - `build`：`wrangler deploy --dry-run` 验证能真实打包，产物超 500 KB 则失败
   - `security`：扫描 CF/GitHub/Resend 密钥、真实 KV id、个人域名；`npm audit` 报高危
-- **`.github/workflows/deploy.yml`**：用 `workflow_run` 在 **CI 通过后**才部署（避免「测试红了代码已上线」），
-  自动注入 KV id、部署后探活、失败时输出回滚路径
+- **`.github/workflows/deploy.yml`**：**仅手动触发**（`workflow_dispatch`），
+  不会因为 push 而自动上线；但**手动 ≠ 跳过测试**——部署前会查该 commit 的 CI 结论，
+  必须是 `completed|success` 才继续。自动注入 KV id、部署后探活、失败时输出回滚路径
 - **`.github/dependabot.yml`**：npm 依赖每周、Actions 每月自动检查更新
 - 新增 GitHub Actions 徽章与 README「CI/CD」章节（含 4 个 Secrets 的配置说明）
 

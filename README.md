@@ -348,8 +348,8 @@ test/                   测试、预览页与截图工具
 
 | 文件 | 触发时机 | 做什么 |
 |---|---|---|
-| `.github/workflows/ci.yml` | push 到 main / PR / 手动 | 三个并行任务：**测试**（Node 20+22 双版本矩阵）、**构建校验**（wrangler dry-run + 体积预算）、**安全扫描**（密钥泄漏 + 依赖审计） |
-| `.github/workflows/deploy.yml` | CI 在 main 上成功后自动 / 手动 | 注入 KV id → `wrangler deploy` → 探活 → 失败时输出回滚提示 |
+| `.github/workflows/ci.yml` | push 到 main / PR / 手动 | 三个并行任务：**测试**（Node 22+24 双版本矩阵）、**构建校验**（wrangler dry-run + 体积预算）、**安全扫描**（密钥泄漏 + 依赖审计） |
+| `.github/workflows/deploy.yml` | **仅手动**（Actions 页面点 Run workflow） | 校验该 commit 的 CI 已通过 → 注入 KV id → `wrangler deploy` → 探活 → 失败时输出回滚提示 |
 
 ### CI 的四个硬性门槛
 
@@ -358,7 +358,7 @@ test/                   测试、预览页与截图工具
 3. **wrangler 能成功打包**，且产物 **< 500 KB**（防止误引入大依赖）
 4. **无密钥泄漏** —— 扫描 CF Token / GitHub Token / Resend Key / 真实 KV id / 个人域名
 
-### 启用自动部署（3 步）
+### 启用手动部署（3 步）
 
 **第 1 步：创建 Cloudflare API Token**
 
@@ -371,19 +371,25 @@ test/                   测试、预览页与截图工具
 
 > 不要用 "Edit Cloudflare Workers" 模板的完整权限，上面两项就够。
 
-**第 2 步：在仓库里配置 3 个 Secrets**
+**第 2 步：在仓库里配置 4 个 Secrets**
 
 `Settings → Secrets and variables → Actions → New repository secret`：
 
-| Secret 名 | 值 |
-|---|---|
-| `CLOUDFLARE_API_TOKEN` | 第 1 步生成的 token |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 控制台右侧栏的 Account ID |
-| `KG_KV_NAMESPACE_ID` | 你的 KV 命名空间 id（`npx wrangler kv namespace create KG_KV` 的输出） |
+| Secret 名 | 必填 | 值 |
+|---|---|---|
+| `CLOUDFLARE_API_TOKEN` | ✅ | 第 1 步生成的 token |
+| `CLOUDFLARE_ACCOUNT_ID` | ✅ | Cloudflare 控制台右侧栏的 Account ID |
+| `KG_KV_NAMESPACE_ID` | ✅ | 你的 KV 命名空间 id（`npx wrangler kv namespace create KG_KV` 的输出） |
+| `ACCESS_PREFIX` | 可选 | 用了隐蔽入口才需要填；见下面的「部署前的安全检查」 |
 
-**第 3 步：推送即可**
+**第 3 步：手动触发部署**
 
-之后每次 push 到 `main`，CI 通过就会自动部署。也可以在 `Actions → Deploy → Run workflow` 手动触发。
+`Actions` → 左侧选 `Deploy` → 右侧 `Run workflow` → 选择分支 `main` → 运行。
+
+> **为什么不做成 push 自动部署？**
+> 改个 README、修个 typo 也会触发一次生产发布，没有必要。手动触发把「什么时候上线」的决定权留给你。
+> 但**手动 ≠ 跳过测试**：workflow 会先查这个 commit 的 CI 结论，必须是 `completed|success` 才继续，
+> 否则直接拒绝（CI 还在跑 / 失败 / 根本没跑过，都会被拦下）。
 
 ### 部署后的行为
 
@@ -407,10 +413,18 @@ deploy workflow 里有一道守卫，专门防「隐蔽入口被静默关闭」�
 | ✅ | ❌ | **拒绝部署**，提示先补 secret |
 | ❌ | — | 允许（本来就没开这层防护） |
 
-### 为什么用 `workflow_run` 而不是直接在 push 里部署
+### 手动部署也有测试门槛
 
-如果 deploy workflow 也监听 `push`，会出现「测试还在跑，代码已经上线」的窗口期。
-用 `workflow_run` 并在 job 上加 `if: conclusion == 'success'`，能保证**只有测试全绿才部署**。
+虽然是手动触发，但部署前会调用 GitHub API 查该 commit 的 CI 结论：
+
+| CI 状态 | 结果 |
+|---|---|
+| `completed` + `success` | ✅ 继续部署 |
+| `completed` + `failure` / `cancelled` | ❌ 拒绝，提示 CI 未通过 |
+| `in_progress` / `queued` | ❌ 拒绝，提示等 CI 跑完 |
+| 查不到该 commit 的 CI 记录 | ❌ 拒绝，提示先等 CI |
+
+这样即使你刚 push 完就手快点了部署，也不会把未测试的代码推上去。
 
 ### 本地复现 CI
 
