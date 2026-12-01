@@ -1,5 +1,9 @@
 # KGVIP Worker Plus
 
+[![CI](https://github.com/Townrain/kgvip-worker-plus/actions/workflows/ci.yml/badge.svg)](https://github.com/Townrain/kgvip-worker-plus/actions/workflows/ci.yml)
+[![Deploy](https://github.com/Townrain/kgvip-worker-plus/actions/workflows/deploy.yml/badge.svg)](https://github.com/Townrain/kgvip-worker-plus/actions/workflows/deploy.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+
 > 部署在 **Cloudflare Workers** 上的多账号自动签到服务：图形化控制台 · 扫码 / 手机验证码登录 ·
 > 酷狗接口的签名与加密（MD5、AES-CBC、RSA、设备指纹）全部用纯 JS 在 Worker 内实现，
 > 不依赖任何 Node 运行时与第三方 npm 运行时依赖。
@@ -333,6 +337,77 @@ src/
 wrangler.toml           Worker 名称、KV 绑定、Cron 触发器
 test/                   测试、预览页与截图工具
 ```
+
+---
+
+## 🔄 CI/CD（GitHub Actions）
+
+本仓库自带两条 workflow，**fork 或 clone 后无需改代码即可用**。
+
+### 工作流一览
+
+| 文件 | 触发时机 | 做什么 |
+|---|---|---|
+| `.github/workflows/ci.yml` | push 到 main / PR / 手动 | 三个并行任务：**测试**（Node 20+22 双版本矩阵）、**构建校验**（wrangler dry-run + 体积预算）、**安全扫描**（密钥泄漏 + 依赖审计） |
+| `.github/workflows/deploy.yml` | CI 在 main 上成功后自动 / 手动 | 注入 KV id → `wrangler deploy` → 探活 → 失败时输出回滚提示 |
+
+### CI 的四个硬性门槛
+
+1. **全部 460 项离线测试通过**（Node 20 与 22 各跑一遍）
+2. **测试数量与 README 一致** —— 防止有人删测试却不更新文档
+3. **wrangler 能成功打包**，且产物 **< 500 KB**（防止误引入大依赖）
+4. **无密钥泄漏** —— 扫描 CF Token / GitHub Token / Resend Key / 真实 KV id / 个人域名
+
+### 启用自动部署（3 步）
+
+**第 1 步：创建 Cloudflare API Token**
+
+打开 <https://dash.cloudflare.com/profile/api-tokens> → Create Token → 自定义模板，权限设为：
+
+| 范围 | 权限 |
+|---|---|
+| Account → Workers Scripts | Edit |
+| Account → Workers KV Storage | Edit |
+
+> 不要用 "Edit Cloudflare Workers" 模板的完整权限，上面两项就够。
+
+**第 2 步：在仓库里配置 3 个 Secrets**
+
+`Settings → Secrets and variables → Actions → New repository secret`：
+
+| Secret 名 | 值 |
+|---|---|
+| `CLOUDFLARE_API_TOKEN` | 第 1 步生成的 token |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 控制台右侧栏的 Account ID |
+| `KG_KV_NAMESPACE_ID` | 你的 KV 命名空间 id（`npx wrangler kv namespace create KG_KV` 的输出） |
+
+**第 3 步：推送即可**
+
+之后每次 push 到 `main`，CI 通过就会自动部署。也可以在 `Actions → Deploy → Run workflow` 手动触发。
+
+### 部署后的行为
+
+- 自动做一次**探活**：请求 `/api/status`，接受 `200`（正常）、`404`（配了 `ACCESS_PREFIX` 时裸域名就该 404）、`401`（鉴权生效）三种健康状态
+- 部署摘要里会写出**部署地址与对应 commit**
+- 失败时输出 Cloudflare 控制台的回滚路径
+
+### 为什么用 `workflow_run` 而不是直接在 push 里部署
+
+如果 deploy workflow 也监听 `push`，会出现「测试还在跑，代码已经上线」的窗口期。
+用 `workflow_run` 并在 job 上加 `if: conclusion == 'success'`，能保证**只有测试全绿才部署**。
+
+### 本地复现 CI
+
+```bash
+npm ci --ignore-scripts          # CI 用的是 ci 而不是 install（严格按 lockfile）
+npm test                         # 460 项
+npx wrangler deploy --dry-run    # 构建校验
+```
+
+### 依赖更新
+
+`.github/dependabot.yml` 已配置：npm 依赖每周一检查、GitHub Actions 每月检查。
+开发依赖的 minor/patch 会合并成一个 PR，减少噪音。
 
 ---
 

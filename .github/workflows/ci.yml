@@ -1,0 +1,146 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# 同一分支的新 push 取消上一个未完成的运行，节省额度
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 18 是 wrangler 4 支持的最低 LTS，20/22 是当前主流
+        node: [20, 22]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Syntax check (src)
+        run: |
+          # 用 node --check 逐个校验语法，比等测试跑完再报错更快定位
+          find src -name '*.js' -print0 | xargs -0 -n1 node --check
+          echo "语法检查通过"
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Verify test count matches README
+        run: |
+          # 防止有人删测试却不更新 README 里的数字
+          TOTAL=$(npm test 2>&1 | grep -oP '通过 \K[0-9]+(?= 项)' | awk '{s+=$1} END {print s}')
+          echo "实际测试总数: $TOTAL"
+          DOC=$(grep -oP '离线测试 \*\*\K[0-9]+(?= 项)' README.md || echo "0")
+          echo "README 声明: $DOC"
+          if [ "$TOTAL" != "$DOC" ]; then
+            echo "::error::测试数量不一致：实际 $TOTAL 项，README 写的是 $DOC 项"
+            exit 1
+          fi
+
+  build:
+    name: Build check (wrangler dry-run)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Wrangler dry-run build
+        run: npx wrangler deploy --dry-run --outdir=dist
+
+      - name: Report bundle size
+        run: |
+          echo "## 构建产物" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| 文件 | 大小 |" >> $GITHUB_STEP_SUMMARY
+          echo "| --- | --- |" >> $GITHUB_STEP_SUMMARY
+          # 只统计真正会被上传的 .js，排除 .map 与 README
+          find dist -name '*.js' -printf '%f %s\n' | while read -r name size; do
+            human=$(numfmt --to=iec --suffix=B "$size")
+            echo "| $name | $human |" >> $GITHUB_STEP_SUMMARY
+          done
+
+      - name: Check bundle size budget
+        run: |
+          # Workers 免费档脚本上限：压缩后 1 MiB。这里对**未压缩**产物设 500KB 预算，
+          # 留足余量并能在误引入大依赖时及早发现。
+          # 注意只检查 .js，不检查 .map（sourcemap 不参与上传）
+          SIZE=$(find dist -name '*.js' -printf '%s\n' | awk '{s+=$1} END {print s}')
+          echo "bundle (js only): $SIZE bytes"
+          LIMIT=512000
+          if [ "$SIZE" -gt "$LIMIT" ]; then
+            echo "::error::bundle 超过 500KB 预算（$SIZE bytes），检查是否误引入依赖"
+            exit 1
+          fi
+          echo "::notice::bundle 大小 $SIZE bytes，在预算内"
+
+  security:
+    name: Security scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Scan for leaked secrets
+        run: |
+          # 防止有人把真实凭据提交上来
+          # 注意：酷狗接口的签名盐（SALT_ANDROID 等）是公开算法常量，不算泄露
+          FAIL=0
+          check() {
+            local pattern="$1"
+            local desc="$2"
+            if grep -rInE "$pattern" --include='*.js' --include='*.mjs' --include='*.toml' --include='*.json' --include='*.md' . 2>/dev/null | grep -v node_modules | grep -v package-lock.json; then
+              echo "::error::发现疑似泄露：$desc"
+              FAIL=1
+            fi
+          }
+          check 'cfut_[A-Za-z0-9]{20,}' 'Cloudflare API Token'
+          check 'AIza[0-9A-Za-z_-]{35}' 'Google API Key'
+          check 'gh[pousr]_[A-Za-z0-9]{30,}' 'GitHub Token'
+          check 're_[A-Za-z0-9]{20,}' 'Resend API Key'
+          # KV namespace id 应该是 32 位 hex；wrangler.toml 里必须是占位符
+          if grep -qE '^id *= *"[0-9a-f]{32}"' wrangler.toml; then
+            echo "::error::wrangler.toml 里填了真实 KV id，必须改回占位符"
+            FAIL=1
+          fi
+          # 真实域名不应该出现在仓库里
+          if grep -rInE 'kg\.[a-z0-9-]+\.xyz' --include='*.md' --include='*.js' . 2>/dev/null | grep -v node_modules; then
+            echo "::error::发现个人域名硬编码"
+            FAIL=1
+          fi
+          exit $FAIL
+
+      - name: Audit dependencies
+        run: |
+          # 只报高危，避免低危噪音阻塞合并
+          npm audit --audit-level=high || echo "::warning::发现高危依赖，请人工确认"
