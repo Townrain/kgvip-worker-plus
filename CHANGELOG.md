@@ -64,7 +64,7 @@
 ### 工程化：CI/CD
 
 - **`.github/workflows/ci.yml`**：三个并行任务
-  - `test`：Node 20 + 22 双版本矩阵跑全部 460 项测试，并校验**测试数量与 README 一致**
+  - `test`：Node 22 + 24 双版本矩阵跑全部 466 项测试，并校验**测试数量与 README 一致**
   - `build`：`wrangler deploy --dry-run` 验证能真实打包，产物超 500 KB 则失败
   - `security`：扫描 CF/GitHub/Resend 密钥、真实 KV id、个人域名；`npm audit` 报高危
 - **`.github/workflows/deploy.yml`**：用 `workflow_run` 在 **CI 通过后**才部署（避免「测试红了代码已上线」），
@@ -72,10 +72,22 @@
 - **`.github/dependabot.yml`**：npm 依赖每周、Actions 每月自动检查更新
 - 新增 GitHub Actions 徽章与 README「CI/CD」章节（含 3 个 Secrets 的配置说明）
 
+### 修复：跨 Node 版本兼容
+
+- **RSA 测试改用纯 BigInt 实现**：原测试用 `nodeCrypto.privateDecrypt({ padding: RSA_PKCS1_PADDING })` 验证往返，
+  但 Node.js 20.11+ / 22+ 出于 CVE-2023-46809（Marvin 攻击）的考虑**默认禁用**了该 API，
+  调用会抛 `TypeError: RSA_PKCS1_PADDING is no longer supported for private decryption`；
+  而 Node 24 又允许（需要 `--security-revert` 才能关掉）。同一份测试在不同 Node 上行为不一致。
+  改为自己实现 `modPow(c, d, n)` + 手工剥 PKCS#1 v1.5 填充，跨版本行为完全一致，
+  并顺带把填充结构也纳入了断言（首字节 0x00、块类型 0x02、PS 全非零、长度正确）
+- **修正一处断言错误**：原断言按签名块类型（0x01）校验，但 `rsaPkcs1Encrypt` 是**加密**用途，
+  块类型应为 0x02。测试写错了断言，实现本身一直是对的
+
 ### 测试
 
-- 380 → **460** 项，全部离线运行
-- 新增：概念版判定 16 项、时间漂移与跨午夜 35 项、隐蔽入口路由 25 项、双版本展示 4 项
+- 380 → **466** 项，全部离线运行
+- RSA 部分从 4 项增加到 10 项（补了 PKCS#8 解析、填充结构、PS 非零校验）
+- 其余新增：概念版判定 16 项、时间漂移与跨午夜 35 项、隐蔽入口路由 25 项、双版本展示 4 项
 
 ## v0.2.1
 
