@@ -110,12 +110,20 @@ jobs:
         env:
           KV_ID: ${{ secrets.KG_KV_NAMESPACE_ID }}
         run: |
+          # 注意 TOML 要求字符串带引号：id = "xxxx"
+          # 替换时必须把引号一起写回去，否则 wrangler 解析配置会失败
           node -e "
             const fs = require('fs');
+            const id = process.env.KV_ID;
+            if (!/^[0-9a-f]{32}$/.test(id)) {
+              console.error('KV namespace id 格式不对，期望 32 位小写 hex，实际: ' + id);
+              process.exit(1);
+            }
             let t = fs.readFileSync('wrangler.toml', 'utf8');
-            t = t.replace(/^id = .*$/m, 'id = ' + process.env.KV_ID);
+            t = t.replace(/^id = .*$/m, 'id = \"' + id + '\"');
             fs.writeFileSync('wrangler.toml', t);
-            console.log(t.split('\\n').filter(l => l.startsWith('id =')).join('\\n'));
+            const line = t.split('\\n').find(l => l.trim().startsWith('id ='));
+            console.log('注入结果: ' + line.trim());
           "
 
       - name: Deploy with Wrangler
@@ -125,7 +133,9 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy
-          quiet: true
+          # 不要设 quiet: true —— 它会把 wrangler 的报错一起吞掉，只剩一句 "Action failed"，
+          # 排查时完全看不到原因。wrangler 本身不会打印 secret（已用 *** 遮蔽）。
+          wranglerVersion: '4'
 
       - name: Deployment summary
         run: |
