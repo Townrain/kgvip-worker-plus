@@ -72,6 +72,8 @@
   必须是 `completed|success` 才继续。自动注入 KV id、部署后探活、失败时输出回滚路径
 - **`.github/dependabot.yml`**：npm 依赖每周、Actions 每月自动检查更新
 - 新增 GitHub Actions 徽章与 README「CI/CD」章节（含 4 个 Secrets 的配置说明）
+- **分支保护**：`main` 开启「禁止强推 + 禁止删除 + 必需状态检查」，
+  PR 合并前 4 项 CI 必须全绿；不强制走 PR，保留直接 push 的开发节奏
 
 CI/CD 上线过程中，第一轮实跑就暴露了 5 个本地无法发现的问题，全部已修复：
 
