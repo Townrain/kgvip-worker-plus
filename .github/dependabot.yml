@@ -1,27 +1,13 @@
 version: 2
 
-updates:
-  # 依赖安全更新（wrangler / jsdom / crypto-js 等）
-  - package-ecosystem: npm
-    directory: /
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: "chore(deps)"
-    groups:
-      # 把开发依赖合并成一个 PR，减少噪音
-      dev-dependencies:
-        dependency-type: development
-        update-types:
-          - minor
-          - patch
+# 说明（2026-12-02）：
+# 已关闭自动版本更新 PR。
+# 原因：本项目的 5 个 npm 依赖全部是【开发/测试工具】，
+#   线上 Worker 产物零运行时依赖（src/ 下 0 处外部 import）。
+#   每周自动开 PR 的收益接近零，噪音却是真实的。
+# 依赖升级改为手动执行：需要时跑 `npm outdated` 自己判断。
+updates: []
 
-  # GitHub Actions 自身也跟进版本
-  - package-ecosystem: github-actions
-    directory: /
-    schedule:
-      interval: monthly
-    commit-message:
-      prefix: "chore(ci)"
+# 安全更新（Dependabot security updates）不受本文件控制，
+# 它在 Settings → Code security 里单独开关；建议保持开启，
+# 只在出现真正漏洞时开 PR，而不是每周催版本号。
