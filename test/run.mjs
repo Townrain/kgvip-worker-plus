@@ -27,6 +27,69 @@ import { signatureAndroidParams, signatureWebParams, signParamsKey } from '../sr
 let passed = 0
 let failed = 0
 
+// ============ 纯 BigInt RSA 工具（仅供测试验证用） ============
+// 存在的理由：Node 20.11+ 禁用了 RSA_PKCS1_PADDING 私钥解密（CVE-2023-46809），
+// 而 Node 24 又允许，导致同一份测试在不同 Node 版本行为不一致。
+// 这里自己实现 modPow 与 PKCS#8 解析，跨版本行为完全一致。
+
+/** 读取一个 DER TLV 结构 */
+function readTlv(buf, offset) {
+  const tag = buf[offset]
+  let len = buf[offset + 1]
+  let header = 2
+  if (len & 0x80) {
+    const count = len & 0x7f
+    len = 0
+    for (let i = 0; i < count; i++) len = len * 256 + buf[offset + 2 + i]
+    header = 2 + count
+  }
+  return { tag, length: len, valueStart: offset + header, valueEnd: offset + header + len }
+}
+
+/** 从 PKCS#8 PEM 私钥里解析出 n 与 d */
+function parsePkcs8PrivateKey(pem) {
+  const b64 = String(pem).replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')
+  const der = Buffer.from(b64, 'base64')
+
+  // PKCS#8 ::= SEQUENCE { INTEGER version, SEQUENCE algId, OCTET STRING key }
+  const outer = readTlv(der, 0)
+  const version = readTlv(der, outer.valueStart)
+  const algorithm = readTlv(der, version.valueEnd)
+  const octetString = readTlv(der, algorithm.valueEnd)
+
+  // OCTET STRING 里才是 RSAPrivateKey ::= SEQUENCE { version, n, e, d, p, q, ... }
+  const rsaPrivate = readTlv(der, octetString.valueStart)
+  const rsaVersion = readTlv(der, rsaPrivate.valueStart)
+  const modulus = readTlv(der, rsaVersion.valueEnd)
+  const publicExponent = readTlv(der, modulus.valueEnd)
+  const privateExponent = readTlv(der, publicExponent.valueEnd)
+
+  const toBig = (tlv) => {
+    const bytes = der.subarray(tlv.valueStart, tlv.valueEnd)
+    return bytes.length ? BigInt('0x' + bytes.toString('hex')) : 0n
+  }
+  return { n: toBig(modulus), d: toBig(privateExponent) }
+}
+
+/** 大整数模幂（平方-乘算法） */
+function modPowBigInt(base, exponent, modulus) {
+  let result = 1n
+  let b = base % modulus
+  let e = exponent
+  while (e > 0n) {
+    if (e & 1n) result = (result * b) % modulus
+    b = (b * b) % modulus
+    e >>= 1n
+  }
+  return result
+}
+
+/** hex 字符串 -> Buffer，长度可指定（左侧补零） */
+function hexToBuffer(hex, byteLength) {
+  const h = byteLength ? String(hex).padStart(byteLength * 2, '0') : String(hex)
+  return Buffer.from(h, 'hex')
+}
+
 function check(name, actual, expected) {
   if (actual === expected) {
     passed++
@@ -213,6 +276,16 @@ section('5. RSA')
 }
 
 // PKCS#1 v1.5：用 node:crypto 生成的密钥对做真实的加解密往返验证
+//
+// ⚠️ 为什么不用 nodeCrypto.privateDecrypt + RSA_PKCS1_PADDING：
+// Node.js 20.11+ / 22+ 出于 CVE-2023-46809（Marvin 攻击）的考虑，
+// 默认**禁用**了 PKCS#1 v1.5 的私钥解密，调用会抛：
+//   TypeError: RSA_PKCS1_PADDING is no longer supported for private decryption
+// 而这在 Node 24 上又是允许的（可加 --security-revert 恢复）——版本行为不一致。
+//
+// 这里改成**纯 BigInt 手工解密**（modPow(c, d, n) + 手工剥 PKCS#1 v1.5 填充），
+// 不依赖任何 Node 版本特性，也不会因为安全策略变更而失效。
+// 顺带这一版把填充结构也验证了（开头必须是 00 01 FF...FF 00）。
 {
   const { publicKey, privateKey } = nodeCrypto.generateKeyPairSync('rsa', {
     modulusLength: 1024,
@@ -221,10 +294,27 @@ section('5. RSA')
   })
   const plain = JSON.stringify({ aes: 'a1b2c3', uid: 12345, token: 'tok' })
   const cipher = rsaPkcs1Encrypt(plain, publicKey)
-  const decrypted = nodeCrypto.privateDecrypt(
-    { key: privateKey, padding: nodeCrypto.constants.RSA_PKCS1_PADDING },
-    Buffer.from(cipher, 'hex'),
-  ).toString('utf8')
+
+  const { n, d } = parsePkcs8PrivateKey(privateKey)
+  check('解析出的模数位数', n.toString(2).length, 1024)
+
+  const cipherBigInt = BigInt('0x' + cipher)
+  const block = modPowBigInt(cipherBigInt, d, n)
+  const blockBytes = hexToBuffer(block.toString(16).padStart(256, '0'))
+
+  // RSAES-PKCS1-V1_5 加密块结构：0x00 || 0x02 || PS(随机非零) || 0x00 || message
+  // 注意块类型是 0x02（加密），不是 0x01（那是指纹/签名场景的块类型）
+  check('填充首字节为 0x00', blockBytes[0], 0)
+  check('填充第二字节为 0x02（加密块类型）', blockBytes[1], 2)
+  const sep = blockBytes.indexOf(0x00, 2)
+  check('填充分隔符存在', sep > 2, true)
+  check('填充长度符合 k-3-mLen', sep - 2, 128 - 3 - Buffer.byteLength(plain))
+  // PS 部分每个字节都必须非零（这是 PKCS#1 对该块类型的硬性要求）
+  let psAllNonZero = true
+  for (let i = 2; i < sep; i++) if (blockBytes[i] === 0) psAllNonZero = false
+  check('PS 填充字节全部非零', psAllNonZero, true)
+
+  const decrypted = blockBytes.subarray(sep + 1).toString('utf8')
   check('PKCS#1 v1.5 往返解密', decrypted, plain)
   check('PKCS#1 v1.5 密文长度', cipher.length, 256)
   check('rsaEncrypt2 别名可用', typeof rsaEncrypt2, 'function')

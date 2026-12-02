@@ -64,18 +64,47 @@
 ### 工程化：CI/CD
 
 - **`.github/workflows/ci.yml`**：三个并行任务
-  - `test`：Node 20 + 22 双版本矩阵跑全部 460 项测试，并校验**测试数量与 README 一致**
+  - `test`：Node 22 + 24 双版本矩阵跑全部 466 项测试，并校验**测试数量与 README 一致**
   - `build`：`wrangler deploy --dry-run` 验证能真实打包，产物超 500 KB 则失败
   - `security`：扫描 CF/GitHub/Resend 密钥、真实 KV id、个人域名；`npm audit` 报高危
-- **`.github/workflows/deploy.yml`**：用 `workflow_run` 在 **CI 通过后**才部署（避免「测试红了代码已上线」），
-  自动注入 KV id、部署后探活、失败时输出回滚路径
+- **`.github/workflows/deploy.yml`**：**仅手动触发**（`workflow_dispatch`），
+  不会因为 push 而自动上线；但**手动 ≠ 跳过测试**——部署前会查该 commit 的 CI 结论，
+  必须是 `completed|success` 才继续。自动注入 KV id、部署后探活、失败时输出回滚路径
 - **`.github/dependabot.yml`**：npm 依赖每周、Actions 每月自动检查更新
-- 新增 GitHub Actions 徽章与 README「CI/CD」章节（含 3 个 Secrets 的配置说明）
+- 新增 GitHub Actions 徽章与 README「CI/CD」章节（含 4 个 Secrets 的配置说明）
+- **分支保护**：`main` 开启「禁止强推 + 禁止删除 + 必需状态检查」，
+  PR 合并前 4 项 CI 必须全绿；不强制走 PR，保留直接 push 的开发节奏
+
+CI/CD 上线过程中，第一轮实跑就暴露了 5 个本地无法发现的问题，全部已修复：
+
+| # | 问题 | 现象 |
+|---|---|---|
+| 1 | Node 版本矩阵写错 | wrangler 4.17x 要求 Node ≥ 22.12.0，用 Node 20 直接报错。矩阵改为 22 + 24 |
+| 2 | RSA 测试跨版本不兼容 | Node 20/22 禁用 `RSA_PKCS1_PADDING` 私钥解密（CVE-2023-46809），Node 24 允许。改为纯 BigInt 实现 |
+| 3 | 一处测试断言写错 | 按签名块类型 0x01 断言，但加密块类型应为 0x02。实现是对的，测试写错了 |
+| 4 | KV id 注入丢失引号 | 写成 `id = xxxx` 而非 `id = "xxxx"`，TOML 解析失败导致部署报错 |
+| 5 | `quiet: true` 吞掉报错 | 部署失败时日志只有 "Action failed"，看不到任何原因 |
+
+另外补了一道**部署前安全守卫**：代码里「未配置 `ACCESS_PREFIX` 则关闭隐蔽入口」的默认值
+对公开仓库合理，但对已启用防护的实例，secret 丢失后下次部署会让面板静默重新暴露。
+守卫会在部署前查线上状态，若线上有而本次没有则**拒绝部署**。
+
+### 修复：跨 Node 版本兼容
+
+- **RSA 测试改用纯 BigInt 实现**：原测试用 `nodeCrypto.privateDecrypt({ padding: RSA_PKCS1_PADDING })` 验证往返，
+  但 Node.js 20.11+ / 22+ 出于 CVE-2023-46809（Marvin 攻击）的考虑**默认禁用**了该 API，
+  调用会抛 `TypeError: RSA_PKCS1_PADDING is no longer supported for private decryption`；
+  而 Node 24 又允许（需要 `--security-revert` 才能关掉）。同一份测试在不同 Node 上行为不一致。
+  改为自己实现 `modPow(c, d, n)` + 手工剥 PKCS#1 v1.5 填充，跨版本行为完全一致，
+  并顺带把填充结构也纳入了断言（首字节 0x00、块类型 0x02、PS 全非零、长度正确）
+- **修正一处断言错误**：原断言按签名块类型（0x01）校验，但 `rsaPkcs1Encrypt` 是**加密**用途，
+  块类型应为 0x02。测试写错了断言，实现本身一直是对的
 
 ### 测试
 
-- 380 → **460** 项，全部离线运行
-- 新增：概念版判定 16 项、时间漂移与跨午夜 35 项、隐蔽入口路由 25 项、双版本展示 4 项
+- 380 → **466** 项，全部离线运行
+- RSA 部分从 4 项增加到 10 项（补了 PKCS#8 解析、填充结构、PS 非零校验）
+- 其余新增：概念版判定 16 项、时间漂移与跨午夜 35 项、隐蔽入口路由 25 项、双版本展示 4 项
 
 ## v0.2.1
 

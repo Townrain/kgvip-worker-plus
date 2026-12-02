@@ -1,18 +1,17 @@
 name: Deploy
 
-# 只在 main 分支的 CI 通过后自动部署。
-# 用 workflow_run 触发，避免出现「测试红了但代码已经上线」。
+# 只手动部署：在 Actions 页面点 "Run workflow" 才会执行。
+# 不会因为 push 而自动上线，避免随手改个文档就动到生产。
+#
+# 虽然是手动，但仍然要求「该 commit 的 CI 已通过」才会继续部署
+# （见后面的 Verify CI passed 步骤），所以不会把未测试的代码推上去。
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       reason:
-        description: '手动部署原因'
+        description: '部署原因（仅用于记录）'
         required: false
-        default: '手动触发'
+        default: '手动部署'
 
 concurrency:
   group: deploy-production
@@ -20,16 +19,13 @@ concurrency:
 
 permissions:
   contents: read
+  # 需要用 GitHub API 查该 commit 的 CI 运行结论
+  actions: read
 
 jobs:
   deploy:
     name: Deploy to Cloudflare Workers
     runs-on: ubuntu-latest
-
-    # 自动触发时要求 CI 成功；手动触发时直接放行
-    if: |
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
 
     environment:
       name: production
@@ -37,15 +33,55 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          # workflow_run 触发的 checkout 默认落在默认分支，这里显式对齐被部署的 commit
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+        uses: actions/checkout@v5
+
+      # 手动触发时，CI 未必在这个 commit 上跑过（比如刚 push 完就点部署）。
+      # 这里查一次 GitHub API：要求该 commit 的 CI 结论必须是 success。
+      # 这样「手动」不等于「跳过测试」，只是把「什么时候上线」的决定权交给你。
+      - name: Verify CI passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHA="${{ github.sha }}"
+          echo "检查 commit $SHA 的 CI 状态..."
+          # 取该 commit 最近一次 CI 运行
+          RESULT=$(curl -s \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=1" \
+            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{
+                try{
+                  const j=JSON.parse(s);
+                  const run=(j.workflow_runs||[])[0];
+                  if(!run){console.log('none');return}
+                  console.log(run.status + '|' + (run.conclusion||''));
+                }catch(e){console.log('error')}
+              })")
+          echo "CI 状态: $RESULT"
+          # 格式固定为 "<status>|<conclusion>"，例如 completed|success
+          case "$RESULT" in
+            "completed|success")
+              echo "::notice::CI 已通过，继续部署"
+              ;;
+            "none"|"error")
+              echo "::error::这个 commit 没有 CI 记录（或查询失败），请先等 CI 跑完"
+              exit 1
+              ;;
+            in_progress*|queued*|requested*|waiting*|pending*)
+              echo "::error::CI 还在运行，等它跑完再部署"
+              exit 1
+              ;;
+            *)
+              echo "::error::CI 未通过（$RESULT），拒绝部署"
+              exit 1
+              ;;
+          esac
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: 20
+          # wrangler 4 硬性要求 >= 22.12.0
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
@@ -56,6 +92,7 @@ jobs:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           KV_ID: ${{ secrets.KG_KV_NAMESPACE_ID }}
+          ACCESS_PREFIX: ${{ secrets.ACCESS_PREFIX }}
         run: |
           missing=0
           [ -z "$CF_TOKEN" ]   && { echo "::error::缺少 secret CLOUDFLARE_API_TOKEN"; missing=1; }
@@ -67,17 +104,61 @@ jobs:
             exit 1
           fi
 
+      # ⚠️ 安全检查：防止「秘密入口被静默关闭」
+      #
+      # 代码里的逻辑是：没配置 ACCESS_PREFIX 时，隐蔽入口自动关闭（裸域名直接可进）。
+      # 对公开仓库来说这是合理默认值（别人 clone 下来就能用），
+      # 但对已经启用了防护的实例，如果这个 secret 意外丢失，
+      # 下一次部署就会让面板重新暴露在公网 —— 而且是静默发生的。
+      #
+      # 这里在部署前主动查一次线上是否已有 ACCESS_PREFIX：
+      #   - 线上有、本次也有   → 正常，继续部署
+      #   - 线上有、本次没有   → 拒绝部署（会降级掉防护）
+      #   - 线上没有           → 说明本来就没开，允许部署
+      - name: Guard against silently disabling access prefix
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ACCESS_PREFIX: ${{ secrets.ACCESS_PREFIX }}
+        run: |
+          API="https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/kg-qiandao-worker/secrets"
+          LIVE=$(curl -s -H "Authorization: Bearer $CF_TOKEN" "$API" \
+                 | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{
+                     try{const j=JSON.parse(s);const names=(j.result||[]).map(x=>x.name);
+                     console.log(names.includes('ACCESS_PREFIX')?'yes':'no')}catch{console.log('unknown')}
+                   })")
+          echo "线上已有 ACCESS_PREFIX: $LIVE"
+          if [ "$LIVE" = "yes" ] && [ -z "$ACCESS_PREFIX" ]; then
+            echo "::error::线上已启用隐蔽入口，但本次部署缺少 ACCESS_PREFIX secret，继续会关闭该防护"
+            echo ""
+            echo "请先在仓库 Settings → Secrets 里补上 ACCESS_PREFIX（值与你当前访问地址里的前缀一致），再重新部署。"
+            exit 1
+          fi
+          if [ "$LIVE" = "yes" ]; then
+            echo "::notice::隐蔽入口保持启用"
+          else
+            echo "::notice::线上未启用隐蔽入口，本次部署不会改变这一点"
+          fi
+
       # 把 wrangler.toml 里的占位 id 换成真实 KV id
       - name: Inject KV namespace id
         env:
           KV_ID: ${{ secrets.KG_KV_NAMESPACE_ID }}
         run: |
+          # 注意 TOML 要求字符串带引号：id = "xxxx"
+          # 替换时必须把引号一起写回去，否则 wrangler 解析配置会失败
           node -e "
             const fs = require('fs');
+            const id = process.env.KV_ID;
+            if (!/^[0-9a-f]{32}$/.test(id)) {
+              console.error('KV namespace id 格式不对，期望 32 位小写 hex，实际: ' + id);
+              process.exit(1);
+            }
             let t = fs.readFileSync('wrangler.toml', 'utf8');
-            t = t.replace(/^id = .*$/m, 'id = ' + process.env.KV_ID);
+            t = t.replace(/^id = .*$/m, 'id = \"' + id + '\"');
             fs.writeFileSync('wrangler.toml', t);
-            console.log(t.split('\\n').filter(l => l.startsWith('id =')).join('\\n'));
+            const line = t.split('\\n').find(l => l.trim().startsWith('id ='));
+            console.log('注入结果: ' + line.trim());
           "
 
       - name: Deploy with Wrangler
@@ -87,7 +168,9 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy
-          quiet: true
+          # 不要设 quiet: true —— 它会把 wrangler 的报错一起吞掉，只剩一句 "Action failed"，
+          # 排查时完全看不到原因。wrangler 本身不会打印 secret（已用 *** 遮蔽）。
+          wranglerVersion: '4'
 
       - name: Deployment summary
         run: |

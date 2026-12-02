@@ -52,7 +52,7 @@ keyinyibeiwu/kgvip-worker  (重做登录与安全，v0.2.1)
 - **签到时间每日随机漂移**：在设定时间基础上每天随机 ±N 分钟（默认 30），
   同一天内恒定（不会让定时任务重复触发）、跨天必变、账号间互相独立、且**绝不跨越午夜**
 - **可选隐蔽入口**：配置 `ACCESS_PREFIX` 后只有访问 `/<前缀>` 才能进面板，其余路径一律 404
-- **测试**：离线测试 **460 项**（上游 380 项 + 本次新增 80 项），全部不联网
+- **测试**：离线测试 **466 项**（上游 380 项 + 本次新增 80 项），全部不联网
 
 > ⚠️ **重要提醒**：`/youth/*` 接口族必须用**标准 android 签名**（`encryptType: 'android'`），
 > 不是概念版客户端的 lite 签名。实测用 lite 签名打 `get_month_vip_record` 会稳定返回
@@ -348,17 +348,17 @@ test/                   测试、预览页与截图工具
 
 | 文件 | 触发时机 | 做什么 |
 |---|---|---|
-| `.github/workflows/ci.yml` | push 到 main / PR / 手动 | 三个并行任务：**测试**（Node 20+22 双版本矩阵）、**构建校验**（wrangler dry-run + 体积预算）、**安全扫描**（密钥泄漏 + 依赖审计） |
-| `.github/workflows/deploy.yml` | CI 在 main 上成功后自动 / 手动 | 注入 KV id → `wrangler deploy` → 探活 → 失败时输出回滚提示 |
+| `.github/workflows/ci.yml` | push 到 main / PR / 手动 | 三个并行任务：**测试**（Node 22+24 双版本矩阵）、**构建校验**（wrangler dry-run + 体积预算）、**安全扫描**（密钥泄漏 + 依赖审计） |
+| `.github/workflows/deploy.yml` | **仅手动**（Actions 页面点 Run workflow） | 校验该 commit 的 CI 已通过 → 注入 KV id → `wrangler deploy` → 探活 → 失败时输出回滚提示 |
 
 ### CI 的四个硬性门槛
 
-1. **全部 460 项离线测试通过**（Node 20 与 22 各跑一遍）
+1. **全部 466 项离线测试通过**（Node 22 与 24 各跑一遍）
 2. **测试数量与 README 一致** —— 防止有人删测试却不更新文档
 3. **wrangler 能成功打包**，且产物 **< 500 KB**（防止误引入大依赖）
 4. **无密钥泄漏** —— 扫描 CF Token / GitHub Token / Resend Key / 真实 KV id / 个人域名
 
-### 启用自动部署（3 步）
+### 启用手动部署（3 步）
 
 **第 1 步：创建 Cloudflare API Token**
 
@@ -371,19 +371,25 @@ test/                   测试、预览页与截图工具
 
 > 不要用 "Edit Cloudflare Workers" 模板的完整权限，上面两项就够。
 
-**第 2 步：在仓库里配置 3 个 Secrets**
+**第 2 步：在仓库里配置 4 个 Secrets**
 
 `Settings → Secrets and variables → Actions → New repository secret`：
 
-| Secret 名 | 值 |
-|---|---|
-| `CLOUDFLARE_API_TOKEN` | 第 1 步生成的 token |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 控制台右侧栏的 Account ID |
-| `KG_KV_NAMESPACE_ID` | 你的 KV 命名空间 id（`npx wrangler kv namespace create KG_KV` 的输出） |
+| Secret 名 | 必填 | 值 |
+|---|---|---|
+| `CLOUDFLARE_API_TOKEN` | ✅ | 第 1 步生成的 token |
+| `CLOUDFLARE_ACCOUNT_ID` | ✅ | Cloudflare 控制台右侧栏的 Account ID |
+| `KG_KV_NAMESPACE_ID` | ✅ | 你的 KV 命名空间 id（`npx wrangler kv namespace create KG_KV` 的输出） |
+| `ACCESS_PREFIX` | 可选 | 用了隐蔽入口才需要填；见下面的「部署前的安全检查」 |
 
-**第 3 步：推送即可**
+**第 3 步：手动触发部署**
 
-之后每次 push 到 `main`，CI 通过就会自动部署。也可以在 `Actions → Deploy → Run workflow` 手动触发。
+`Actions` → 左侧选 `Deploy` → 右侧 `Run workflow` → 选择分支 `main` → 运行。
+
+> **为什么不做成 push 自动部署？**
+> 改个 README、修个 typo 也会触发一次生产发布，没有必要。手动触发把「什么时候上线」的决定权留给你。
+> 但**手动 ≠ 跳过测试**：workflow 会先查这个 commit 的 CI 结论，必须是 `completed|success` 才继续，
+> 否则直接拒绝（CI 还在跑 / 失败 / 根本没跑过，都会被拦下）。
 
 ### 部署后的行为
 
@@ -391,16 +397,73 @@ test/                   测试、预览页与截图工具
 - 部署摘要里会写出**部署地址与对应 commit**
 - 失败时输出 Cloudflare 控制台的回滚路径
 
-### 为什么用 `workflow_run` 而不是直接在 push 里部署
+### 部署前的安全检查
 
-如果 deploy workflow 也监听 `push`，会出现「测试还在跑，代码已经上线」的窗口期。
-用 `workflow_run` 并在 job 上加 `if: conclusion == 'success'`，能保证**只有测试全绿才部署**。
+deploy workflow 里有一道守卫，专门防「隐蔽入口被静默关闭」：
+
+代码逻辑是「没配置 `ACCESS_PREFIX` 就关闭隐蔽入口」——这对别人 clone 下来直接用是合理的，
+但对**已经启用了防护**的实例，如果这个 secret 意外丢失，下一次部署就会让面板重新暴露到公网，
+而且是静默发生的，你不会察觉。
+
+所以部署前会先查一次线上是否已有该 secret：
+
+| 线上已有 | 本次配置 | 结果 |
+|---|---|---|
+| ✅ | ✅ | 正常部署 |
+| ✅ | ❌ | **拒绝部署**，提示先补 secret |
+| ❌ | — | 允许（本来就没开这层防护） |
+
+### 手动部署也有测试门槛
+
+虽然是手动触发，但部署前会调用 GitHub API 查该 commit 的 CI 结论：
+
+| CI 状态 | 结果 |
+|---|---|
+| `completed` + `success` | ✅ 继续部署 |
+| `completed` + `failure` / `cancelled` | ❌ 拒绝，提示 CI 未通过 |
+| `in_progress` / `queued` | ❌ 拒绝，提示等 CI 跑完 |
+| 查不到该 commit 的 CI 记录 | ❌ 拒绝，提示先等 CI |
+
+这样即使你刚 push 完就手快点了部署，也不会把未测试的代码推上去。
+
+### 分支保护
+
+`main` 已开启分支保护，防止误操作毁掉主干：
+
+| 规则 | 状态 | 作用 |
+|---|---|---|
+| 禁止强推 | ✅ | 防止 `git push --force` 覆盖历史 |
+| 禁止删除 | ✅ | 防止误删 `main` |
+| 必需状态检查 | ✅ | PR 合并前 4 项 CI 必须全绿 |
+| 不强制走 PR | — | 仍可直接 push 到 `main`（不打断个人开发节奏） |
+| 不锁定管理员 | — | owner 遇到特殊情况仍可干预，不会把自己永久锁死 |
+
+必需检查精确匹配这 4 个 job 名称：
+
+```
+Test (Node 22)
+Test (Node 24)
+Build check (wrangler dry-run)
+Security scan
+```
+
+实测验证：
+
+```
+强推改写历史  → remote: error: GH006: Cannot force-push to this branch   ✓ 拒绝
+删除 main     → remote: refusing to delete the current branch            ✓ 拒绝
+PR 合并（CI 未跑完）→ mergeStateStatus: BLOCKED                          ✓ 阻塞
+PR 合并（CI 全绿）  → mergeStateStatus: CLEAN                            ✓ 放行
+```
+
+> 想改成「必须走 PR」的严格模式，在 `Settings → Branches` 里勾上
+> `Require a pull request before merging` 即可。
 
 ### 本地复现 CI
 
 ```bash
 npm ci --ignore-scripts          # CI 用的是 ci 而不是 install（严格按 lockfile）
-npm test                         # 460 项
+npm test                         # 466 项
 npx wrangler deploy --dry-run    # 构建校验
 ```
 
