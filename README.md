@@ -426,6 +426,39 @@ deploy workflow 里有一道守卫，专门防「隐蔽入口被静默关闭」�
 
 这样即使你刚 push 完就手快点了部署，也不会把未测试的代码推上去。
 
+### 分支保护
+
+`main` 已开启分支保护，防止误操作毁掉主干：
+
+| 规则 | 状态 | 作用 |
+|---|---|---|
+| 禁止强推 | ✅ | 防止 `git push --force` 覆盖历史 |
+| 禁止删除 | ✅ | 防止误删 `main` |
+| 必需状态检查 | ✅ | PR 合并前 4 项 CI 必须全绿 |
+| 不强制走 PR | — | 仍可直接 push 到 `main`（不打断个人开发节奏） |
+| 不锁定管理员 | — | owner 遇到特殊情况仍可干预，不会把自己永久锁死 |
+
+必需检查精确匹配这 4 个 job 名称：
+
+```
+Test (Node 22)
+Test (Node 24)
+Build check (wrangler dry-run)
+Security scan
+```
+
+实测验证：
+
+```
+强推改写历史  → remote: error: GH006: Cannot force-push to this branch   ✓ 拒绝
+删除 main     → remote: refusing to delete the current branch            ✓ 拒绝
+PR 合并（CI 未跑完）→ mergeStateStatus: BLOCKED                          ✓ 阻塞
+PR 合并（CI 全绿）  → mergeStateStatus: CLEAN                            ✓ 放行
+```
+
+> 想改成「必须走 PR」的严格模式，在 `Settings → Branches` 里勾上
+> `Require a pull request before merging` 即可。
+
 ### 本地复现 CI
 
 ```bash
