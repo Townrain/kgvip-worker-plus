@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 常见问题（FAQ）
+    url: https://github.com/Townrain/kgvip-worker-plus#-%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98
+    about: 提交问题前，先看看常见问题是否已有解答
+  - name: 安全漏洞反馈
+    url: https://github.com/Townrain/kgvip-worker-plus/blob/main/SECURITY.md
+    about: 请勿在公开 Issue 中披露安全漏洞，查看私密报告指引

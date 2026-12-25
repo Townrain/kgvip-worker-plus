@@ -6,6 +6,9 @@ ADMIN_PASSWORD=change-me-please
 # 强烈建议配置：用于加密 KV 中的账号 token 与 TOTP 密钥（未配置时账号 token 以明文保存）
 SECRET_KEY=please-change-me
 
+# 可选：隐藏面板入口前缀；配置后仅 /<ACCESS_PREFIX> 可访问，其余路径返回 404
+# ACCESS_PREFIX=replace-with-random-slug
+
 # 可选：配置后才能用邮箱验证码登录（Resend，免费 100 封/天）
 # RESEND_API_KEY=re_xxxxxxxxxxxxxxxxxxxx
 # 注意：Resend 默认发件人 onboarding@resend.dev 仅允许发给注册 Resend 的本人邮箱；

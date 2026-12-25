@@ -1,0 +1,26 @@
+name: 功能建议
+description: 提出新功能想法或体验优化建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想要解决什么问题
+      description: 描述你遇到的场景或痛点。
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的实现方式
+      description: 说明你希望的交互、配置或行为表现。
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充说明（可选）
+      description: 是否有参考项目、接口线索或对 Cloudflare Workers 免费额度（KV / CPU）的考量。
