@@ -654,6 +654,15 @@ console.log('\n5. 登录方式记忆与执行进度')
   await tick()
   check('配置原生告警邮件通道时不误报未配置发信服务', window.document.body.textContent.includes('服务端未配置发信服务'), false)
 }
+{
+  // 本地残留过期会话令牌时，loadStatus 判定未登录后应自动清除 localStorage 避免反复携带触发限流
+  const { window, script } = createEnv()
+  window.localStorage.setItem('kg_worker_token', 'expired-stale-token')
+  window.eval(script)
+  await tick(60)
+  checkTruthy('过期令牌回退到登录页', !!window.document.getElementById('token-input'))
+  check('过期令牌已从 localStorage 自动清除', window.localStorage.getItem('kg_worker_token'), null)
+}
 console.log(`\n${'='.repeat(48)}`)
 console.log(`通过 ${passed} 项，失败 ${failed} 项`)
 if (failed) {

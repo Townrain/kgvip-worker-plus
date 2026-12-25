@@ -144,6 +144,22 @@ export async function kugouRequest(options) {
       }
     }
 
+    // 上游网关返回 HTTP 5xx 且非酷狗业务错误体（无 error_code / errcode）时，按传输层故障标记，
+    // 避免 JSON 网关报错（如 {"message":"Bad Gateway"}）被误判为 token 失效
+    if (
+      options.responseType !== 'arrayBuffer' &&
+      Number(response.status) >= 500 &&
+      !(body && typeof body === 'object' && ('error_code' in body || 'errcode' in body))
+    ) {
+      const msg = (body && typeof body === 'object' && (body.msg || body.message)) || `HTTP ${response.status}`
+      return {
+        status: 502,
+        body: { status: 0, msg: String(msg), networkError: true },
+        setCookie,
+        headers: Object.fromEntries(response.headers.entries()),
+      }
+    }
+
     const ok = response.ok !== false && !(body && typeof body === 'object' && (body.status === 0 || (body.error_code && body.error_code !== 0)))
     return {
       status: ok ? 200 : 502,

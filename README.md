@@ -70,7 +70,7 @@ Townrain/kgvip-worker-plus   (概念版 VIP 完整链路 + 时间漂移 + 隐蔽
   - 会话令牌优先走轻量 KV 鉴权（日常请求与轮询零 PBKDF2 开销），新口令改用 Workers Free 10 ms CPU 安全的 `PBKDF2 25k + SECRET_KEY pepper`；KV 凭据升级为 `v2:`（HKDF-SHA256 + AES-256-GCM + AAD 防跨账号密文替换，无缝兼容 `v1:`）
   - 全部出站 `fetch()` 挂载 `AbortSignal.timeout(10000)`；token 失效时自动尝试单次 `loginByToken` 续期自救；Cron 单轮最多派发 3 个账号并无损延后至下一轮，确保不撞 Free 计划 50 次外部子请求上限
   - **零噪音异常邮件告警**：日常成功不打扰，仅在登录失效自救失败、当日重试耗尽或概念版 VIP 剩余 < 48 小时未续上时去重发信，优先支持 Cloudflare Free 原生 `[[send_email]]`（零外链配额）并复用 Resend
-- **完备的离线测试**：离线测试 **578 项**（上游 380 项 + 本分支新增 198 项），覆盖加密签名、面板鉴权、KV 加密与迁移、调度漂移、签到编排、异常告警、前端交互、隐蔽入口与 API 回归，全程不联网
+- **完备的离线测试**：离线测试 **585 项**（上游 380 项 + 本分支新增 205 项），覆盖加密签名、面板鉴权、KV 加密与迁移、调度漂移、签到编排、异常告警、前端交互、隐蔽入口与 API 回归，全程不联网
 
 > [!IMPORTANT]
 > `/youth/*` 接口族必须使用**标准 Android 签名**（`encryptType: 'android'`），不能使用概念版客户端的 `lite` 签名。

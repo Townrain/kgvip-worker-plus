@@ -706,8 +706,8 @@ async function executeCheckin(env, accountId, account, settings, { trigger, budg
   // 广告未领完：不写 lastRunDate，等定时任务续跑
   if (finished || nextAttempts >= MAX_ATTEMPTS_PER_DAY) patch.lastRunDate = today
 
-  // 零噪音异常告警：登录恢复或正常完成时重置告警态；仅在失效 / 重试耗尽 / VIP 临期时去重发信
-  if (!result.tokenInvalid && account.lastAlertType === 'token_invalid') {
+  // 零噪音异常告警：登录真正恢复或正常完成时重置告警态；仅在失效 / 重试耗尽 / VIP 临期时去重发信
+  if (result.ok && !result.tokenInvalid && account.lastAlertType === 'token_invalid') {
     patch.lastAlertType = ''
   }
   if (finished && !result.tokenInvalid && conceptDone) {

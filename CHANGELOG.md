@@ -8,14 +8,14 @@ v0.4.0 代码审查与稳定性 / 安全修复
 
 ### 修复
 
-- **区分网络超时与 `token_invalid`（防止误锁定与误告警）**：`kugouRequest()` 捕获超时/网络异常时标记 `networkError: true` 并校验 `response.ok`；`performCheckin()` 遇到传输层故障或上游非 JSON 响应时按可重试失败处理，不再误判 `token_invalid`、不再跳过当天重试、不再误发失效邮件；自动续期成功但二次校验超时时仍持久化新 token
+- **区分网络超时与 `token_invalid`（防止误锁定与误告警）**：`kugouRequest()` 捕获超时/网络异常或上游 HTTP 5xx 非业务报错（含 HTML 与无 `error_code`/`errcode` 的 JSON 网关错误）时标记 `networkError: true` 并校验 `response.ok`；`performCheckin()` 遇到传输层故障时按可重试失败处理，不再误判 `token_invalid`、不再跳过当天重试、不再误发失效邮件；自动续期成功但二次校验超时时仍持久化新 token
 - **保留既有双版本 VIP 有效期**：早期网络失败、超时或 `fetchVipDetail` 异常时不再将已有 `svipActive` / `tvipActive` / `svipEndTime` / `tvipEndTime` 清空
-- **修复 `/api/status` 鉴权无 IP 锁定问题**：携带 `Authorization` / `X-Admin-Token` 请求 `/api/status` 接入 `isLockedOut` 与 `bumpFailure`，消除绕过登录接口无限爆破口令及 PBKDF2 CPU 放大的风险
+- **修复 `/api/status` 鉴权无 IP 锁定与前端陈旧令牌循环**：携带 `Authorization` / `X-Admin-Token` 请求 `/api/status` 接入 `isLockedOut` 与 `bumpFailure`，消除绕过登录接口无限爆破口令及 PBKDF2 CPU 放大的风险；前端 `loadStatus()` 收到 `authenticated: false` 时自动清理 `localStorage` 中残留的过期令牌，避免反复刷新触发限流
 - **隐蔽入口 `ACCESS_PREFIX` 真正采用常数时间比较**：路径前缀与 Cookie 均改为 `timingSafeEqual`，并统一使用 `encodeURIComponent` 编码匹配（修复含 `+` 等字符时回种 Cookie 失效的问题）
 - **密码学与校验边界收口**：加椒 PBKDF2 在 `SECRET_KEY` 缺失时 Fail-Closed；`decryptSecret` 拒绝多余分段的畸形 `v2:` 密文；修复恢复码格式报错提示拼写（`XXXX-XXXX`）
-- **账号状态与调度细节修复**：重新登录覆盖账号（`upsertAccount`）与手动续期（`POST /api/accounts/:id/refresh-token`）自动重置旧的 `lastAlertType` / 失败计数 / 失效态；登录恢复时即刻清除 `token_invalid` 告警态；`handleScheduled` 跳过对已标记 `deferredDate` 账号的重复 KV 写入，并将周日 token 批量刷新安排在空闲 Cron 轮次执行以避免叠加撞上 50 子请求上限
+- **账号状态与调度细节修复**：重新登录覆盖账号（`upsertAccount`）与手动续期（`POST /api/accounts/:id/refresh-token`）自动重置旧的 `lastAlertType` / 失败计数 / 失效态；仅在登录真正成功（`result.ok && !result.tokenInvalid`）时才清除 `token_invalid` 告警态，防止失效账号遇瞬时超时后触发重复发信；`handleScheduled` 跳过对已标记 `deferredDate` 账号的重复 KV 写入，并将周日 token 批量刷新安排在空闲 Cron 轮次执行以避免叠加撞上 50 子请求上限
 - **面板与可观测性优化**：`/api/status` 暴露 `alertEmailConfigured`，仅配置 Cloudflare 原生 `[[send_email]]` 时设置页不再误报「服务端未配置发信服务」；`wrangler.toml` 开启 `[observability]` 统一配置、`redact_query_string = true`（防出站 URL 查询串凭据落入日志/追踪）与 5% 低采样 `[observability.traces]`；更新 `SECURITY.md`、Issue 模板、`.dev.vars.example` 与 `README.md`
-- **回归测试**：离线测试 543 → **578** 项（补齐超时/网络故障、`/api/status` 限流、手动续期恢复、加椒 Fail-Closed、畸形密文、`ACCESS_PREFIX` 编码与周日空闲刷新等 35 项回归用例）
+- **回归测试**：离线测试 543 → **585** 项（补齐超时/5xx 网关故障、失效账号遇超时防重复告警、`/api/status` 限流与前端过期令牌清理、手动续期恢复、加椒 Fail-Closed、畸形密文、`ACCESS_PREFIX` 编码与周日空闲刷新等 42 项回归用例）
 
 ## v0.4.0
 

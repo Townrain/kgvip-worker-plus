@@ -597,6 +597,11 @@ const APP_JS = String.raw`
     return api('/api/status').then(function (data) {
       state.status = data;
       if (data.authenticated) return loadAll();
+      // 服务端判定当前令牌已失效/过期时立即清理本地陈旧凭据，避免刷新页面反复携带触发限流
+      if (state.token) {
+        state.token = '';
+        try { localStorage.removeItem(TOKEN_KEY); } catch (e) { /* 忽略隐私模式 */ }
+      }
       return null;
     });
   }

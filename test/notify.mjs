@@ -226,6 +226,16 @@ console.log('\n4. 签到流程端到端告警集成（去重 + 恢复重置）')
   await runCheckinForAccount(env, id, { trigger: 'manual', budgetMs: 10000, api: invalidApi })
   check('持续失效不重复发信', sentList.length, 1)
 
+  // 已处于 token_invalid 告警态时若中间发生一次网络超时，不应重置告警态导致后续重复发信
+  const transientTimeoutApi = Object.assign({}, invalidApi, {
+    fetchUserDetail: async () => ({ status: 0, msg: '请求超时（10s）', networkError: true }),
+  })
+  await runCheckinForAccount(env, id, { trigger: 'manual', budgetMs: 10000, api: transientTimeoutApi })
+  const afterTimeout = (await store.getAccounts(env))[0]
+  check('失效账号遇网络超时不清除 lastAlertType', afterTimeout.lastAlertType, 'token_invalid')
+  await runCheckinForAccount(env, id, { trigger: 'manual', budgetMs: 10000, api: invalidApi })
+  check('超时后再次确认失效仍不重复发信', sentList.length, 1)
+
   // 恢复正常后再执行：清空 lastAlertType
   const today = shanghaiNow().date
   const okApi = Object.assign({}, invalidApi, {
@@ -256,7 +266,7 @@ console.log('\n5. kugouRequest 超时保护')
     check('超时标记 networkError', res.body && res.body.networkError, true)
     check('超时文案友好可读', res.body && res.body.msg, '请求超时（2s）')
 
-    // HTTP 502 非 JSON 响应也应识别为失败（502）而非 200
+    // HTTP 502 非 JSON 响应也应识别为失败（502）并标记 networkError
     globalThis.fetch = async () => ({
       ok: false,
       status: 502,
@@ -265,6 +275,18 @@ console.log('\n5. kugouRequest 超时保护')
     })
     const badGateway = await kugouRequest({ url: '/v3/get_my_info' })
     check('上游 502 HTML 返回 502 状态', badGateway.status, 502)
+    check('上游 502 HTML 标记 networkError', badGateway.body && badGateway.body.networkError, true)
+
+    // HTTP 503 JSON 网关报错（无酷狗 error_code/errcode）也应标记 networkError
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 503,
+      headers: new Headers({ 'Content-Type': 'application/json' }),
+      text: async () => JSON.stringify({ message: 'Service Unavailable' }),
+    })
+    const json503 = await kugouRequest({ url: '/v3/get_my_info' })
+    check('上游 503 JSON 网关报错标记 networkError', json503.body && json503.body.networkError, true)
+    check('上游 503 JSON 保留错误信息', json503.body && json503.body.msg, 'Service Unavailable')
   } finally {
     globalThis.fetch = origFetch
   }
