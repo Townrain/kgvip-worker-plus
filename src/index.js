@@ -37,7 +37,7 @@ import * as store from './store.js'
 import { effectiveSignMinutes, formatMinutes, handleScheduled, refreshTokens, runAllAccounts, runCheckinForAccount, shanghaiNow } from './tasks.js'
 import { renderNotFound, renderPage, ROBOTS_TXT } from './web/ui.js'
 
-const VERSION = '0.4.0'
+const VERSION = '0.4.1'
 
 
 // ============ 可选的隐蔽入口（防公网爆破）============

@@ -44,7 +44,7 @@ luckyyy60/auto-kgvip         (MIT，原始项目)
         ↓
 keyinyibeiwu/kgvip-worker    (重做后台登录与安全，v0.2.1)
         ↓
-Townrain/kgvip-worker-plus   (概念版 VIP 完整链路 + 时间漂移 + 隐蔽入口 + 稳定性与告警加固，v0.4.0)
+Townrain/kgvip-worker-plus   (概念版 VIP 完整链路 + 时间漂移 + 隐蔽入口 + 稳定性与告警加固，v0.4.1)
 ```
 
 本仓库基于 [keyinyibeiwu/kgvip-worker](https://github.com/keyinyibeiwu/kgvip-worker)（MIT），后者是 [luckyyy60/auto-kgvip](https://github.com/luckyyy60/auto-kgvip)（MIT）的下游分支。
@@ -66,7 +66,7 @@ Townrain/kgvip-worker-plus   (概念版 VIP 完整链路 + 时间漂移 + 隐蔽
 - **双版本独立解析与展示**：`busi_vip` 按 `product_type` 分别解析 `svip` / `tvip`，控制台以 `概念版 YYYY-MM-DD` 与 `畅听版 YYYY-MM-DD` 独立标签展示
 - **签到时间每日随机漂移**：基于 `FNV-1a(账号 ID | 日期 | 基础时间)` 在设定时间上每天随机偏移 ±N 分钟（默认 30，可设 0 关闭）——**同一天内恒定**（不重复触发 Cron）、**跨天必变**、**多账号独立**、且**夹取不跨越午夜**
 - **可选隐蔽入口（`ACCESS_PREFIX`）**：配置后仅 `/<前缀>` 可进入面板并签发 `HttpOnly; Secure; SameSite=Strict` Cookie，裸域名与其余路径一律返回无关键词 404；**不配置则默认关闭**，兼容直接部署
-- **稳定性、安全与异常告警加固（v0.4.0）**：
+- **稳定性、安全与异常告警加固（v0.4.x）**：
   - 会话令牌优先走轻量 KV 鉴权（日常请求与轮询零 PBKDF2 开销），新口令改用 Workers Free 10 ms CPU 安全的 `PBKDF2 25k + SECRET_KEY pepper`；KV 凭据升级为 `v2:`（HKDF-SHA256 + AES-256-GCM + AAD 防跨账号密文替换，无缝兼容 `v1:`）
   - 全部出站 `fetch()` 挂载 `AbortSignal.timeout(10000)`；token 失效时自动尝试单次 `loginByToken` 续期自救；Cron 单轮最多派发 3 个账号并无损延后至下一轮，确保不撞 Free 计划 50 次外部子请求上限
   - **零噪音异常邮件告警**：日常成功不打扰，仅在登录失效自救失败、当日重试耗尽或概念版 VIP 剩余 < 48 小时未续上时去重发信，优先支持 Cloudflare Free 原生 `[[send_email]]`（零外链配额）并复用 Resend

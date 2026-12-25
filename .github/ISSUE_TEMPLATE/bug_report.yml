@@ -41,7 +41,7 @@ body:
     attributes:
       label: 版本与环境
       description: 仓库版本 / Commit、Node.js 版本（本地运行或部署时）、部署方式（wrangler CLI / GitHub Actions）。
-      placeholder: 例如：v0.4.0 / Node 22.x / wrangler deploy
+      placeholder: 例如：v0.4.1 / Node 22.x / wrangler deploy
     validations:
       required: true
 

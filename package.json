@@ -1,6 +1,6 @@
 {
   "name": "kgvip-worker-plus",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "description": "酷狗概念版 VIP 自动签到增强版 · Cloudflare Workers 多账号托管面板（概念版/畅听版双版本、每日时间漂移、图形界面 / 扫码登录 / 手机验证码）",
