@@ -114,6 +114,7 @@ const SETTINGS = {
   defaultSignTime: '01:15',
   adRounds: 8,
   adIntervalSeconds: 30,
+  timeDriftMinutes: 30,
   autoRefreshToken: true,
   catchUp: false,
   enableDeviceRegister: false,
@@ -186,7 +187,7 @@ function createEnv(options) {
     } else if (!authed) {
       return Promise.resolve({ ok: false, status: 401, json: () => Promise.resolve({ ok: false, message: '管理口令无效，请重新登录' }) })
     } else if (url.startsWith('/api/accounts')) {
-      body = { ok: true, accounts: ACCOUNTS }
+      body = { ok: true, accounts: opts.accounts || ACCOUNTS }
     } else if (url.startsWith('/api/settings')) {
       body = { ok: true, settings: SETTINGS }
     } else if (url.startsWith('/api/logs')) {
@@ -504,6 +505,15 @@ console.log('\n4. 页面交互')
   await tick()
   checkTruthy('设置页渲染', !!window.document.getElementById('set-rounds'))
   check('设置页回显广告次数', window.document.getElementById('set-rounds').value, '8')
+  check('设置页回显时间漂移', window.document.getElementById('set-drift').value, '30')
+
+  // 点击保存设置应带上 timeDriftMinutes
+  window.document.getElementById('set-drift').value = '45'
+  window.document.querySelector('[data-action="save-settings"]').dispatchEvent(new window.Event('click'))
+  await tick(60)
+  const fullSettingCall = calls.filter((c) => c.path === '/api/settings' && c.options && c.options.method === 'POST').pop()
+  checkTruthy('保存设置发起了 POST', !!fullSettingCall)
+  check('保存设置携带 timeDriftMinutes', JSON.parse(fullSettingCall.options.body).timeDriftMinutes, 45)
 
   // 全局设置的时间也需要确认按钮，可提交时变绿
   const settingTime = window.document.querySelector('[data-setting-time]')
@@ -602,6 +612,32 @@ console.log('\n5. 登录方式记忆与执行进度')
   window.document.querySelector('[data-tab="settings"]').dispatchEvent(new window.Event('click'))
   await tick()
   checkTruthy('未配置 SECRET_KEY 时显示明文警告', window.document.body.textContent.includes('未配置 SECRET_KEY，token 以明文保存在 KV 中'))
+}
+{
+  // pendingConcept 时账号列表显示「待升级」标签
+  const { window, script } = createEnv({
+    accounts: [{
+      id: 'acc_concept',
+      name: '待升概念版',
+      userid: '900001',
+      enabled: true,
+      signTime: '01:15',
+      source: 'qr',
+      adTier: 'old',
+      pendingConcept: true,
+      lastRunAt: '2026-12-24T17:15:00.000Z',
+      lastStatus: 'success',
+      lastMessage: '听歌领取成功 · 概念版今日未领取',
+      lastSteps: [],
+      hasToken: true,
+    }],
+  })
+  window.localStorage.setItem('kg_worker_token', 'admin')
+  window.eval(script)
+  await tick(60)
+  const tag = window.document.querySelector('table .tag-pending')
+  checkTruthy('pendingConcept 显示待升级标签', !!tag)
+  check('待升级标签文案正确', tag ? tag.textContent : '', '待升级')
 }
 console.log(`\n${'='.repeat(48)}`)
 console.log(`通过 ${passed} 项，失败 ${failed} 项`)

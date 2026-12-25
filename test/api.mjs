@@ -1,0 +1,115 @@
+/**
+ * Worker HTTP API 回归测试（离线）
+ *
+ * 覆盖：
+ * - /api/status 返回的版本号与 package.json 一致
+ * - POST /api/settings 支持保存与边界夹取 timeDriftMinutes（含 0 关闭漂移）
+ * - GET /api/accounts 返回漂移后的 effectiveSignTime 与 timeDriftMinutes
+ *
+ * 运行：node test/api.mjs
+ */
+
+import { readFileSync } from 'node:fs'
+import worker from '../src/index.js'
+import * as store from '../src/store.js'
+
+let passed = 0
+let failed = 0
+
+function check(name, actual, expected) {
+  if (actual === expected) {
+    passed++
+    console.log(`  \u2713 ${name}`)
+  } else {
+    failed++
+    console.error(`  \u2717 ${name}\n      实际: ${JSON.stringify(actual)}\n      期望: ${JSON.stringify(expected)}`)
+  }
+}
+
+function fakeEnv(extra = {}) {
+  const map = new Map()
+  return Object.assign({
+    SECRET_KEY: 'test-secret-key-for-api-test',
+    ADMIN_PASSWORD: 'test-admin-password',
+    KG_KV: {
+      get: async (k) => (map.has(k) ? map.get(k) : null),
+      put: async (k, v) => { map.set(k, v) },
+      delete: async (k) => { map.delete(k) },
+    },
+  }, extra)
+}
+
+const ctx = { waitUntil: () => {} }
+const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+
+function apiReq(path, { method = 'GET', token = 'test-admin-password', body } = {}) {
+  const headers = {}
+  if (token) headers['X-Admin-Token'] = token
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  return new Request('https://example.com' + path, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+}
+
+console.log('1. /api/status 版本一致性')
+{
+  const env = fakeEnv()
+  const res = await worker.fetch(apiReq('/api/status', { token: '' }), env, ctx)
+  const data = await res.json()
+  check('status 返回 200', res.status, 200)
+  check('版本号与 package.json 一致', data.version, pkg.version)
+}
+
+console.log('\n2. POST /api/settings 保存 timeDriftMinutes')
+{
+  const env = fakeEnv()
+
+  const res1 = await worker.fetch(apiReq('/api/settings', {
+    method: 'POST',
+    body: { timeDriftMinutes: 45 },
+  }), env, ctx)
+  const data1 = await res1.json()
+  check('保存漂移幅度返回 200', res1.status, 200)
+  check('响应返回更新后的 timeDriftMinutes', data1.settings.timeDriftMinutes, 45)
+
+  const resGet = await worker.fetch(apiReq('/api/settings'), env, ctx)
+  const dataGet = await resGet.json()
+  check('持久化后重新读取为 45', dataGet.settings.timeDriftMinutes, 45)
+
+  const resZero = await worker.fetch(apiReq('/api/settings', {
+    method: 'POST',
+    body: { timeDriftMinutes: 0 },
+  }), env, ctx)
+  const dataZero = await resZero.json()
+  check('填 0 可关闭漂移', dataZero.settings.timeDriftMinutes, 0)
+
+  const resClamp = await worker.fetch(apiReq('/api/settings', {
+    method: 'POST',
+    body: { timeDriftMinutes: 999 },
+  }), env, ctx)
+  const dataClamp = await resClamp.json()
+  check('超出上限被夹取为 180', dataClamp.settings.timeDriftMinutes, 180)
+}
+
+console.log('\n3. GET /api/accounts 返回今日漂移时间')
+{
+  const env = fakeEnv()
+  await store.saveSettings(env, { timeDriftMinutes: 0 })
+  await store.updateAccounts(env, (list) => {
+    list.push(store.newAccountRecord({ userid: '10086', token: 'tok', name: '演示', signTime: '02:30', source: 'qr' }))
+    return list
+  })
+
+  const res = await worker.fetch(apiReq('/api/accounts'), env, ctx)
+  const data = await res.json()
+  check('accounts 返回 200', res.status, 200)
+  check('关闭漂移时 effectiveSignTime 等于设定时间', data.accounts[0].effectiveSignTime, '02:30')
+  check('返回当前 timeDriftMinutes', data.accounts[0].timeDriftMinutes, 0)
+}
+
+console.log(`\n${'='.repeat(48)}`)
+console.log(`通过 ${passed} 项，失败 ${failed} 项`)
+if (failed) process.exitCode = 1
+else console.log('Worker API 回归测试通过 \u2705')

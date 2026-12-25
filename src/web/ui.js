@@ -933,9 +933,11 @@ const APP_JS = String.raw`
       var subline = 'UID ' + esc(account.userid);
       var pendingTag = account.pendingClaim
         ? '<span class="tag tag-pending" title="听歌未领到，定时任务会自动重试">待重试</span>'
-        : account.pendingAds
-          ? '<span class="tag tag-pending" title="广告次数未领完，定时任务会自动续跑">待续跑</span>'
-          : '';
+        : account.pendingConcept
+          ? '<span class="tag tag-pending" title="概念版升级未完成，定时任务会自动重试">待升级</span>'
+          : account.pendingAds
+            ? '<span class="tag tag-pending" title="广告次数未领完，定时任务会自动续跑">待续跑</span>'
+            : '';
       var aid = esc(account.id);
       return '<tr>' +
         '<td><div class="row" style="gap:6px;flex-wrap:nowrap;"><strong>' + esc(account.name) + '</strong>' +

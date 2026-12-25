@@ -372,7 +372,6 @@ export async function setEmailTo(env, to) {
   return { ok: true, message: '收码邮箱已保存', to: value }
 }
 
-/** 旧版微信推送（保留兼容，默认不再使用） */
 // ============ 失败计数 / 限流 ============
 
 export async function getFailureCount(env, ip) {

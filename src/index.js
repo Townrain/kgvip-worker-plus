@@ -23,7 +23,6 @@ import {
   isLockedOut,
   isTotpEnabled,
   isValidSession,
-  maskEmail,
   sendEmailOtp,
   setEmailTo,
   setPassword,
@@ -36,7 +35,7 @@ import * as store from './store.js'
 import { effectiveSignMinutes, formatMinutes, handleScheduled, refreshTokens, runAllAccounts, runCheckinForAccount, shanghaiNow } from './tasks.js'
 import { renderNotFound, renderPage, ROBOTS_TXT } from './web/ui.js'
 
-const VERSION = '0.2.1'
+const VERSION = '0.3.1'
 
 
 // ============ 可选的隐蔽入口（防公网爆破）============
@@ -681,7 +680,7 @@ async function handleApi(request, env, ctx, url) {
   if (path === '/api/settings' && method === 'POST') {
     const body = await readBody(request)
     const allowed = {}
-    for (const key of ['defaultSignTime', 'adRounds', 'adIntervalSeconds', 'autoRefreshToken', 'catchUp', 'enableDeviceRegister']) {
+    for (const key of ['defaultSignTime', 'adRounds', 'adIntervalSeconds', 'timeDriftMinutes', 'autoRefreshToken', 'catchUp', 'enableDeviceRegister']) {
       if (body[key] !== undefined) allowed[key] = body[key]
     }
     return json({ ok: true, settings: await store.saveSettings(env, allowed) })

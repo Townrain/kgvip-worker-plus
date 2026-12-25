@@ -1,14 +1,27 @@
 {
   "name": "kgvip-worker-plus",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "description": "酷狗概念版 VIP 自动签到增强版 · Cloudflare Workers 多账号托管面板（概念版/畅听版双版本、每日时间漂移、图形界面 / 扫码登录 / 手机验证码）",
+  "homepage": "https://github.com/Townrain/kgvip-worker-plus#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Townrain/kgvip-worker-plus.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Townrain/kgvip-worker-plus/issues"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "keywords": [
-    "cloudflare-worker",
+    "cloudflare-workers",
     "kugou",
+    "kugou-vip",
     "checkin",
-    "qiandao"
+    "qiandao",
+    "serverless"
   ],
   "license": "MIT",
   "scripts": {
@@ -16,7 +29,7 @@
     "deploy": "wrangler deploy",
     "tail": "wrangler tail",
     "kv:create": "wrangler kv namespace create KG_KV",
-    "test": "node test/run.mjs && node test/panel-auth.mjs && node test/store.mjs && node test/schedule.mjs && node test/checkin.mjs && node test/ui.mjs && node test/access-prefix.mjs",
+    "test": "node test/run.mjs && node test/panel-auth.mjs && node test/store.mjs && node test/schedule.mjs && node test/checkin.mjs && node test/ui.mjs && node test/access-prefix.mjs && node test/api.mjs",
     "test:live": "node test/live.mjs",
     "preview": "node test/preview.mjs",
     "screenshots": "node test/screenshots.mjs"

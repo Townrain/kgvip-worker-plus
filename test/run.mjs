@@ -285,7 +285,7 @@ section('5. RSA')
 //
 // 这里改成**纯 BigInt 手工解密**（modPow(c, d, n) + 手工剥 PKCS#1 v1.5 填充），
 // 不依赖任何 Node 版本特性，也不会因为安全策略变更而失效。
-// 顺带这一版把填充结构也验证了（开头必须是 00 01 FF...FF 00）。
+// 顺带这一版把填充结构也验证了（开头必须是 00 02 PS 00）。
 {
   const { publicKey, privateKey } = nodeCrypto.generateKeyPairSync('rsa', {
     modulusLength: 1024,
