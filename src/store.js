@@ -60,6 +60,8 @@ export const DEFAULT_SETTINGS = {
    * 30 = 在设定时间前后各 30 分钟内随机（即 ±30 分钟窗口）。
    */
   timeDriftMinutes: 30,
+  /** 异常邮件告警开关（仅在 token 失效、连续失败或 VIP 即将到期时发送，零日常噪音） */
+  enableAlertEmail: true,
   /** 最近一次自动刷新 token 的日期（YYYY-MM-DD），用于避免定时任务重复刷新 */
   lastRefreshDate: '',
 }
@@ -140,6 +142,7 @@ export async function saveSettings(env, patch) {
     180,
     Math.max(0, Number(next.timeDriftMinutes) || 0),
   )
+  next.enableAlertEmail = next.enableAlertEmail !== false
   await writeJson(env, SETTINGS_KEY, next)
   return next
 }
@@ -183,9 +186,14 @@ function secretOf(env) {
 const TOKEN_LOCK = Symbol('tokenLock')
 const VIP_TOKEN_LOCK = Symbol('vipTokenLock')
 
-async function decryptField(value, secret, lockSymbol, account) {
+function accountAad(account, field) {
+  const scope = (account && (account.id || account.userid)) || 'default'
+  return `account:${scope}:${field}`
+}
+
+async function decryptField(value, secret, lockSymbol, account, field) {
   if (!isEncrypted(value)) return value
-  const plain = await decryptSecret(value, secret)
+  const plain = await decryptSecret(value, secret, accountAad(account, field))
   if (plain) return plain
   account[lockSymbol] = value
   return ''
@@ -193,12 +201,13 @@ async function decryptField(value, secret, lockSymbol, account) {
 
 async function decryptAccount(account, secret) {
   const out = Object.assign({}, account)
-  out.token = await decryptField(account.token, secret, TOKEN_LOCK, out)
+  out.token = await decryptField(account.token, secret, TOKEN_LOCK, out, 'token')
   out.vipToken = await decryptField(
     account.vipToken,
     secret,
     VIP_TOKEN_LOCK,
     out,
+    'vipToken',
   )
   return out
 }
@@ -207,10 +216,10 @@ async function encryptAccount(account, secret) {
   const out = Object.assign({}, account)
   // token 为空且存在未解密的原始密文时，原样保留，避免换 key 后把数据清空
   out.token = account.token
-    ? await encryptSecret(account.token, secret)
+    ? await encryptSecret(account.token, secret, accountAad(account, 'token'))
     : account[TOKEN_LOCK] || ''
   out.vipToken = account.vipToken
-    ? await encryptSecret(account.vipToken, secret)
+    ? await encryptSecret(account.vipToken, secret, accountAad(account, 'vipToken'))
     : account[VIP_TOKEN_LOCK] || ''
   return out
 }

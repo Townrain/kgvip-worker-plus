@@ -35,7 +35,7 @@ import * as store from './store.js'
 import { effectiveSignMinutes, formatMinutes, handleScheduled, refreshTokens, runAllAccounts, runCheckinForAccount, shanghaiNow } from './tasks.js'
 import { renderNotFound, renderPage, ROBOTS_TXT } from './web/ui.js'
 
-const VERSION = '0.3.1'
+const VERSION = '0.4.0'
 
 
 // ============ 可选的隐蔽入口（防公网爆破）============
@@ -208,14 +208,15 @@ function clientIp(request) {
 }
 
 /**
- * 鉴权：口令（ADMIN_PASSWORD，兼容旧 ADMIN_TOKEN）或验证码登录后签发的会话令牌。
+ * 鉴权：优先校验 48 位会话令牌（轻量 KV 查询，避免日常请求触发 PBKDF2 击穿 Free 10ms CPU 限制），
+ * 未命中时再回退校验管理口令（ADMIN_PASSWORD / 兼容旧 ADMIN_TOKEN）。
  */
 async function isAuthenticated(request, env) {
   if (!hasCredential(env)) return false
   const provided = providedToken(request)
   if (!provided) return false
-  if (await verifyPassword(env, provided)) return true
-  return isValidSession(env, provided)
+  if (/^[0-9a-f]{48}$/.test(provided) && (await isValidSession(env, provided))) return true
+  return verifyPassword(env, provided)
 }
 
 async function readBody(request) {
@@ -373,7 +374,7 @@ async function handleApi(request, env, ctx, url) {
   // ---- 退出登录：作废当前会话令牌 ----
   if (path === '/api/auth/login/session' && method === 'DELETE') {
     const provided = providedToken(request)
-    if (!(await verifyPassword(env, provided))) await deleteSession(env, provided)
+    if (/^[0-9a-f]{48}$/.test(provided)) await deleteSession(env, provided)
     return json({ ok: true, message: '已退出登录' })
   }
 
@@ -680,7 +681,7 @@ async function handleApi(request, env, ctx, url) {
   if (path === '/api/settings' && method === 'POST') {
     const body = await readBody(request)
     const allowed = {}
-    for (const key of ['defaultSignTime', 'adRounds', 'adIntervalSeconds', 'timeDriftMinutes', 'autoRefreshToken', 'catchUp', 'enableDeviceRegister']) {
+    for (const key of ['defaultSignTime', 'adRounds', 'adIntervalSeconds', 'timeDriftMinutes', 'autoRefreshToken', 'catchUp', 'enableDeviceRegister', 'enableAlertEmail']) {
       if (body[key] !== undefined) allowed[key] = body[key]
     }
     return json({ ok: true, settings: await store.saveSettings(env, allowed) })

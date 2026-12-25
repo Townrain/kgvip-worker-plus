@@ -17,7 +17,7 @@
  *   kg:panel:sess:<id>   会话
  */
 
-import { decryptSecret, encryptSecret } from './secure.js'
+import { decryptSecret, encryptSecret, isEncrypted } from './secure.js'
 
 const PASSWORD_KEY = 'kg:panel:password'
 const TOTP_KEY = 'kg:panel:totp'
@@ -42,7 +42,11 @@ const FAIL_MAX = 10
 const FAIL_WINDOW_SECONDS = 15 * 60
 const TOTP_STEP_SECONDS = 30
 const TOTP_DIGITS = 6
-const PBKDF2_ITERATIONS = 100000
+// Workers Free 单次调用 CPU 硬限额为 10ms；100k 轮 PBKDF2 实测约 12ms 易触发 Error 1102。
+// 新口令改用 25,000 轮 + SECRET_KEY 服务端 pepper（兼容读取历史 100k 轮与更早 SHA-256 哈希）。
+const PBKDF2_ITERATIONS = 25000
+const EMAIL_TIMEOUT_MS = 10000
+const TOTP_AAD = 'panel:totp'
 
 function kv(env) {
   return env.KG_KV || env.KG_ACCOUNTS_KV
@@ -148,7 +152,8 @@ export async function verifyPassword(env, password) {
   const rec = await readJson(env, PASSWORD_KEY)
   if (rec && rec.hash) {
     if (rec.algo === 'pbkdf2-sha256') {
-      const hash = await pbkdf2Hex(password, rec.salt, Number(rec.iterations) || PBKDF2_ITERATIONS)
+      const input = rec.peppered && env.SECRET_KEY ? `${env.SECRET_KEY}:${password}` : password
+      const hash = await pbkdf2Hex(input, rec.salt, Number(rec.iterations) || 100000)
       return timingSafeEqual(hash, rec.hash)
     }
     const hash = await sha256Hex(`${rec.salt}:${password}`)
@@ -172,9 +177,11 @@ export async function setPassword(env, password) {
   if (value.length < 8) return { ok: false, message: '口令至少 8 位' }
   if (value.length > 72) return { ok: false, message: '口令最多 72 位' }
   const salt = randomHex(16)
-  const hash = await pbkdf2Hex(value, salt, PBKDF2_ITERATIONS)
+  const pepper = env.SECRET_KEY || ''
+  const hash = await pbkdf2Hex(pepper ? `${pepper}:${value}` : value, salt, PBKDF2_ITERATIONS)
   await writeJson(env, PASSWORD_KEY, {
     algo: 'pbkdf2-sha256',
+    peppered: !!pepper,
     iterations: PBKDF2_ITERATIONS,
     salt,
     hash,
@@ -252,11 +259,11 @@ export async function getTotpRecord(env) {
   if (!rec || !rec.secret) return null
   const keys = await totpEncryptionKeys(env)
   for (let i = 0; i < keys.length; i++) {
-    const plain = await decryptSecret(rec.secret, keys[i])
+    const plain = await decryptSecret(rec.secret, keys[i], TOTP_AAD)
     if (!plain) continue
-    // 用旧密钥解开时，顺手改用新派生密钥重写，完成无感迁移
-    if (i > 0 && keys[0]) {
-      const upgraded = await encryptSecret(plain, keys[0])
+    // 用旧密钥或 v1 信封解开时，顺手改用新派生密钥 + v2 AAD 重写，完成无感迁移
+    if ((i > 0 || !String(rec.secret).startsWith('v2:')) && keys[0]) {
+      const upgraded = await encryptSecret(plain, keys[0], TOTP_AAD)
       if (upgraded) {
         await writeJson(env, TOTP_KEY, {
           secret: upgraded,
@@ -310,8 +317,8 @@ export async function enableTotp(env, secret, code, nowMs) {
   if (matched < 0) return { ok: false, message: '验证码不正确，请确认手机时间准确后重试' }
   const keys = await totpEncryptionKeys(env)
   if (!keys[0]) return { ok: false, message: '服务端未配置加密密钥，无法保存验证器' }
-  const encrypted = await encryptSecret(secret, keys[0])
-  if (!encrypted || !encrypted.startsWith('v1:')) {
+  const encrypted = await encryptSecret(secret, keys[0], TOTP_AAD)
+  if (!encrypted || !isEncrypted(encrypted)) {
     return { ok: false, message: '验证器密钥加密失败，请检查密钥配置' }
   }
   await writeJson(env, TOTP_KEY, { secret: encrypted, lastStep: matched, enabledAt: Date.now() })
@@ -336,7 +343,7 @@ export async function verifyTotp(env, { code, ip, ua, nowMs } = {}) {
         return { ok: false, message: '该验证码已使用过，请等下一个' }
       }
       const keys = await totpEncryptionKeys(env)
-      const encrypted = (keys[0] ? await encryptSecret(record.secret, keys[0]) : '') || record.secret
+      const encrypted = (keys[0] ? await encryptSecret(record.secret, keys[0], TOTP_AAD) : '') || record.secret
       await writeJson(env, TOTP_KEY, { secret: encrypted, lastStep: s, enabledAt: record.enabledAt || Date.now() })
       const session = await createSession(env, { ip, ua })
       return { ok: true, token: session.token, expiresAt: session.expiresAt }
@@ -506,7 +513,7 @@ async function issueOtp(env, channel, ip) {
 async function sendEmail(env, to, code) {
   const from = env.EMAIL_FROM || 'onboarding@resend.dev'
   try {
-    const res = await fetch('https://api.resend.com/emails', {
+    const init = {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${env.RESEND_API_KEY}`,
@@ -518,7 +525,11 @@ async function sendEmail(env, to, code) {
         subject: `登录验证码：${code}`,
         text: `你的登录验证码是 ${code}，5 分钟内有效。\n\n如果不是你本人在登录，请忽略这封邮件。`,
       }),
-    })
+    }
+    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+      init.signal = AbortSignal.timeout(EMAIL_TIMEOUT_MS)
+    }
+    const res = await fetch('https://api.resend.com/emails', init)
     if (!res.ok) {
       let detail = ''
       try {

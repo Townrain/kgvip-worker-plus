@@ -70,8 +70,10 @@ function makeEnv(extra) {
 }
 
 let lastEmail = null
+let lastEmailInit = null
 globalThis.fetch = async (url, init) => {
   if (String(url).includes('api.resend.com')) {
+    lastEmailInit = init
     lastEmail = JSON.parse(String((init && init.body) || '{}'))
     return { ok: true, status: 200, json: async () => ({ id: 'mail_1' }) }
   }
@@ -101,8 +103,23 @@ check('改口令后环境旧口令失效', await verifyPassword(pwdEnv, 'env-pas
 check('改口令后旧会话立即作废', await isValidSession(pwdEnv, oldSess.token), false)
 checkTruthy('KV 里存的是 PBKDF2 哈希而不是明文', (() => {
   const stored = JSON.parse(pwdEnv.KG_KV.map.get('kg:panel:password').value)
-  return stored.algo === 'pbkdf2-sha256' && !JSON.stringify(stored).includes('new-pass-2026')
+  return stored.algo === 'pbkdf2-sha256' && stored.iterations === 25000 && stored.peppered === true && !JSON.stringify(stored).includes('new-pass-2026')
 })())
+
+// 兼容旧版 100k 无 pepper 的 PBKDF2 口令哈希
+{
+  const oldPbkdfEnv = makeEnv({ ADMIN_PASSWORD: 'env-pass', SECRET_KEY: 'sk-old' })
+  const salt = '0011223344556677'
+  const keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode('legacy-100k-pass'), 'PBKDF2', false, ['deriveBits'])
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 100000, hash: 'SHA-256' },
+    keyMat,
+    256,
+  )
+  const hash = Array.from(new Uint8Array(bits), (b) => b.toString(16).padStart(2, '0')).join('')
+  await oldPbkdfEnv.KG_KV.put('kg:panel:password', JSON.stringify({ algo: 'pbkdf2-sha256', iterations: 100000, salt, hash, updatedAt: 1 }))
+  check('兼容旧版 100k 无 pepper PBKDF2 哈希', await verifyPassword(oldPbkdfEnv, 'legacy-100k-pass'), true)
+}
 
 // 兼容旧版 SHA-256 口令哈希
 {
@@ -172,6 +189,7 @@ check('发码响应不泄露完整邮箱', sentMail.message.includes('me@example
 check('发码响应不泄露邮箱域名', sentMail.message.includes('example.com'), false)
 checkTruthy('发码响应提示已发至预设邮箱', sentMail.message.includes('预设邮箱'))
 checkTruthy('发信内容包含 6 位验证码', /登录验证码：\d{6}/.test(lastEmail.subject))
+checkTruthy('发信请求挂载了超时信号', !!(lastEmailInit && lastEmailInit.signal))
 check('收件人是配置的邮箱', String(lastEmail.to), 'me@example.com')
 const mailCode = (lastEmail.subject.match(/(\d{6})/) || [])[1]
 
@@ -208,11 +226,11 @@ check('格式不对直接拒绝', (await verifyRecoveryCode(recEnv, { code: 'abc
 
 console.log('\n面板登录 · TOTP 密钥迁移（改口令不掉绑定）')
 {
-  const { encryptSecret } = await import('../src/lib/secure.js')
+  const { encryptSecretV1 } = await import('../src/lib/secure.js')
   const migEnv = makeEnv({ ADMIN_PASSWORD: 'pass-one', SECRET_KEY: 'sk-1' })
   const secret2 = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'
-  // 模拟旧版本数据：直接用主密钥加密后落库
-  const legacyCipher = await encryptSecret(secret2, 'sk-1')
+  // 模拟旧版本数据：直接用主密钥以 v1 格式加密后落库
+  const legacyCipher = await encryptSecretV1(secret2, 'sk-1')
   await migEnv.KG_KV.put('kg:panel:totp', JSON.stringify({ secret: legacyCipher, lastStep: 0, enabledAt: 1 }))
   const rec = await getTotpRecord(migEnv)
   check('旧密文仍能解开（向后兼容）', rec && rec.secret, secret2)
@@ -221,7 +239,7 @@ console.log('\n面板登录 · TOTP 密钥迁移（改口令不掉绑定）')
   migEnv.ADMIN_PASSWORD = 'pass-two'
   const rec2 = await getTotpRecord(migEnv)
   check('改管理口令后验证器仍可用', rec2 && rec2.secret, secret2)
-  check('新写入的记录用派生密钥加密（不是明文）', String(stored.secret).startsWith('v1:'), true)
+  check('新写入的记录用 v2 派生密钥加密（不是明文）', String(stored.secret).startsWith('v2:'), true)
 }
 
 console.log('\n面板登录 · 发码按 IP 限流')

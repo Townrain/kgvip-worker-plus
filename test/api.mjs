@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs'
 import worker from '../src/index.js'
 import * as store from '../src/store.js'
+import { createSession, setPassword } from '../src/lib/panel-auth.js'
 
 let passed = 0
 let failed = 0
@@ -91,6 +92,13 @@ console.log('\n2. POST /api/settings 保存 timeDriftMinutes')
   }), env, ctx)
   const dataClamp = await resClamp.json()
   check('超出上限被夹取为 180', dataClamp.settings.timeDriftMinutes, 180)
+
+  const resAlert = await worker.fetch(apiReq('/api/settings', {
+    method: 'POST',
+    body: { enableAlertEmail: false },
+  }), env, ctx)
+  const dataAlert = await resAlert.json()
+  check('可关闭异常邮件告警开关', dataAlert.settings.enableAlertEmail, false)
 }
 
 console.log('\n3. GET /api/accounts 返回今日漂移时间')
@@ -107,6 +115,34 @@ console.log('\n3. GET /api/accounts 返回今日漂移时间')
   check('accounts 返回 200', res.status, 200)
   check('关闭漂移时 effectiveSignTime 等于设定时间', data.accounts[0].effectiveSignTime, '02:30')
   check('返回当前 timeDriftMinutes', data.accounts[0].timeDriftMinutes, 0)
+}
+
+console.log('\n4. 会话令牌优先校验（不触发 PBKDF2 慢哈希）')
+{
+  const env = fakeEnv()
+  await setPassword(env, 'my-strong-pass-2026')
+  const sess = await createSession(env, { ip: '1.2.3.4', ua: 'test' })
+
+  let pwdReads = 0
+  const rawGet = env.KG_KV.get
+  env.KG_KV.get = async (k) => {
+    if (k === 'kg:panel:password') pwdReads++
+    return rawGet(k)
+  }
+
+  const res1 = await worker.fetch(apiReq('/api/accounts', { token: sess.token }), env, ctx)
+  check('会话令牌访问受保护接口返回 200', res1.status, 200)
+  check('会话鉴权不读取口令哈希（零 PBKDF2 开销）', pwdReads, 0)
+
+  const resLogout = await worker.fetch(apiReq('/api/auth/login/session', { method: 'DELETE', token: sess.token }), env, ctx)
+  check('退出登录返回 200', resLogout.status, 200)
+  check('退出登录也不触发 PBKDF2', pwdReads, 0)
+
+  // 退出后原会话失效，而直接携带新口令仍可正常鉴权
+  const resAfter = await worker.fetch(apiReq('/api/accounts', { token: sess.token }), env, ctx)
+  check('退出后旧会话被拒', resAfter.status, 401)
+  const resPwd = await worker.fetch(apiReq('/api/accounts', { token: 'my-strong-pass-2026' }), env, ctx)
+  check('直接携带管理口令仍可回退通过', resPwd.status, 200)
 }
 
 console.log(`\n${'='.repeat(48)}`)

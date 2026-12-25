@@ -4,6 +4,7 @@
  */
 
 import * as store from '../src/store.js'
+import { encryptSecretV1 } from '../src/lib/secure.js'
 
 let passed = 0
 let failed = 0
@@ -45,7 +46,7 @@ console.log('1. 加密写入 / 解密读取')
 
   const raw = env._dump('kg:accounts')
   check('KV 中不出现明文 token', raw.includes('TOKEN_PLAINTEXT_A'), false)
-  check('KV 中存在加密标记', raw.includes('"token":"v1:'), true)
+  check('KV 中存在 v2 加密标记', raw.includes('"token":"v2:'), true)
 
   const list = await store.getAccounts(env)
   check('读取时自动解密', list[0].token, 'TOKEN_PLAINTEXT_A')
@@ -127,11 +128,13 @@ console.log('\n5. 设置读写与边界保护')
   const defaults = await store.getSettings(env)
   check('默认签到时间', defaults.defaultSignTime, '01:15')
   check('默认广告次数', defaults.adRounds, 8)
+  check('默认开启异常邮件告警', defaults.enableAlertEmail, true)
 
-  const saved = await store.saveSettings(env, { adRounds: 999, adIntervalSeconds: -5, catchUp: true })
+  const saved = await store.saveSettings(env, { adRounds: 999, adIntervalSeconds: -5, catchUp: true, enableAlertEmail: false })
   check('广告次数上限保护', saved.adRounds, 20)
   check('间隔下限保护', saved.adIntervalSeconds, 0)
   check('布尔值写入', saved.catchUp, true)
+  check('可关闭异常邮件告警', saved.enableAlertEmail, false)
   check('未提供字段保持默认', saved.defaultSignTime, '01:15')
 
   const reread = await store.getSettings(env)
@@ -237,6 +240,30 @@ console.log('\n10. 并发写日志不丢记录')
   ])
   const logs = await store.getLogs(env)
   check('并发 3 条日志全部保留', logs.length, 3)
+}
+
+console.log('\n11. v1 密文兼容与 v2 AAD 防跨账号密文替换')
+{
+  const env = fakeEnv('secret-v2')
+  // 模拟升级前遗留的 v1 密文
+  const legacyCipher = await encryptSecretV1('LEGACY_V1_TOKEN', 'secret-v2')
+  env._set('kg:accounts', JSON.stringify([
+    { id: 'acc_legacy', name: '旧账号', userid: '111', token: legacyCipher, vipToken: '' },
+  ]))
+  const loaded = await store.getAccounts(env)
+  check('兼容读取历史 v1 密文', loaded[0].token, 'LEGACY_V1_TOKEN')
+
+  // 再次落盘应平滑升级为 v2
+  await store.saveAccounts(env, loaded)
+  const upgradedRaw = JSON.parse(env._dump('kg:accounts'))
+  check('重写后自动升级为 v2 信封', upgradedRaw[0].token.startsWith('v2:'), true)
+
+  // 跨账号挪用密文（把 acc_legacy 的 v2 密文贴给 acc_other）必须被 AAD 校验拒绝
+  env._set('kg:accounts', JSON.stringify([
+    { id: 'acc_other', name: '另一账号', userid: '222', token: upgradedRaw[0].token, vipToken: '' },
+  ]))
+  const tampered = await store.getAccounts(env)
+  check('跨账号挪用 v2 密文解密失败（AAD 防篡改）', tampered[0].token, '')
 }
 
 console.log(`\n${'='.repeat(48)}`)
