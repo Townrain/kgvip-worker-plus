@@ -106,6 +106,12 @@ checkTruthy('KV 里存的是 PBKDF2 哈希而不是明文', (() => {
   return stored.algo === 'pbkdf2-sha256' && stored.iterations === 25000 && stored.peppered === true && !JSON.stringify(stored).includes('new-pass-2026')
 })())
 
+// 加椒 PBKDF2 在 SECRET_KEY 缺失时应直接拒绝（Fail-Closed）
+{
+  const missingPepperEnv = Object.assign({}, pwdEnv, { SECRET_KEY: '' })
+  check('加椒口令缺少 SECRET_KEY 时直接拒绝', await verifyPassword(missingPepperEnv, 'new-pass-2026'), false)
+}
+
 // 兼容旧版 100k 无 pepper 的 PBKDF2 口令哈希
 {
   const oldPbkdfEnv = makeEnv({ ADMIN_PASSWORD: 'env-pass', SECRET_KEY: 'sk-old' })

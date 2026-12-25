@@ -192,6 +192,11 @@ export function isLockError(body) {
   return /lock/i.test(text)
 }
 
+/** 判断上游响应是否属于网络超时/传输故障，而非酷狗业务拒绝（避免误判为 token 失效） */
+function isTransportFailure(body) {
+  return !body || typeof body !== 'object' || body.networkError === true
+}
+
 /** 同账号并发执行的内存锁（同一 isolate 内有效，配合 KV 状态检查使用） */
 const runningAccounts = new Set()
 
@@ -257,35 +262,65 @@ export async function performCheckin(env, account, settings, hooks = {}) {
     return { ok: false, steps, nickname: runtime.name, message: '网络请求失败', dfid: runtime.dfid }
   }
 
+  if (isTransportFailure(detail)) {
+    const reason = detail && typeof detail === 'object' && detail.msg
+      ? detail.msg
+      : `上游返回异常（${describeError(detail, '非 JSON 响应')}）`
+    await record('登录校验', false, `请求异常：${reason}`)
+    return { ok: false, steps, nickname: runtime.name, message: `网络请求失败：${reason}`, dfid: runtime.dfid }
+  }
+
   let nickname = detail && detail.status === 1 && detail.data ? detail.data.nickname : ''
   let refreshedTokens = null
+  let refreshNetworkError = false
 
   // 登录态失效时尝试单次受控自动续期（不循环刷新，避免触发风控）
   if (!nickname && runtime.token) {
+    let refreshed = null
     try {
-      const refreshed = await api.loginByToken(device, {
+      refreshed = await api.loginByToken(device, {
         token: runtime.token,
         userid: runtime.userid,
         t1: runtime.t1,
       })
-      if (refreshed && refreshed.ok && refreshed.account && refreshed.account.token) {
-        runtime.token = refreshed.account.token
-        runtime.t1 = refreshed.account.t1 || runtime.t1
-        runtime.vipType = refreshed.account.vipType || runtime.vipType
-        runtime.vipToken = refreshed.account.vipToken || runtime.vipToken
-        refreshedTokens = {
-          token: runtime.token,
-          t1: runtime.t1,
-          vipType: runtime.vipType,
-          vipToken: runtime.vipToken,
-        }
-        await record('自动续期', true, '检测到登录态失效，已自动刷新 token')
-        detail = await api.fetchUserDetail(device, runtime)
-        nickname = detail && detail.status === 1 && detail.data ? detail.data.nickname : ''
-      }
     } catch {
-      // 续期异常按原失效流程处理，不阻断落库与告警
+      refreshNetworkError = true
     }
+
+    if (refreshed && !refreshed.ok && refreshed.error && refreshed.error.raw && refreshed.error.raw.networkError) {
+      refreshNetworkError = true
+    }
+
+    if (refreshed && refreshed.ok && refreshed.account && refreshed.account.token) {
+      runtime.token = refreshed.account.token
+      runtime.t1 = refreshed.account.t1 || runtime.t1
+      runtime.vipType = refreshed.account.vipType || runtime.vipType
+      runtime.vipToken = refreshed.account.vipToken || runtime.vipToken
+      refreshedTokens = {
+        token: runtime.token,
+        t1: runtime.t1,
+        vipType: runtime.vipType,
+        vipToken: runtime.vipToken,
+      }
+      await record('自动续期', true, '检测到登录态失效，已自动刷新 token')
+      try {
+        detail = await api.fetchUserDetail(device, runtime)
+      } catch (error) {
+        await record('登录校验', false, `续期后校验异常：${error.message || error}`)
+        return { ok: false, steps, nickname: runtime.name, message: '网络请求失败', dfid: runtime.dfid, refreshedTokens }
+      }
+      if (isTransportFailure(detail)) {
+        const reason = detail && typeof detail === 'object' && detail.msg ? detail.msg : '上游返回异常'
+        await record('登录校验', false, `续期后校验异常：${reason}`)
+        return { ok: false, steps, nickname: runtime.name, message: `网络请求失败：${reason}`, dfid: runtime.dfid, refreshedTokens }
+      }
+      nickname = detail && detail.status === 1 && detail.data ? detail.data.nickname : ''
+    }
+  }
+
+  if (!nickname && refreshNetworkError) {
+    await record('自动续期', false, '续期请求异常，稍后自动重试')
+    return { ok: false, steps, nickname: runtime.name, message: '自动续期网络请求失败，稍后重试', dfid: runtime.dfid }
   }
 
   if (!nickname) {
@@ -475,23 +510,26 @@ export async function performCheckin(env, account, settings, hooks = {}) {
   let vipEndTime = runtime.vipEndTime || ''
   let svipEndTime = runtime.svipEndTime || ''
   let tvipEndTime = runtime.tvipEndTime || ''
-  let svipActive = false
-  let tvipActive = false
+  let svipActive = !!runtime.svipActive
+  let tvipActive = !!runtime.tvipActive
   try {
     const vip = await api.fetchVipDetail(device, runtime)
-    const list = vip && vip.status === 1 && vip.data && Array.isArray(vip.data.busi_vip) ? vip.data.busi_vip : []
+    const hasList = !!(vip && vip.status === 1 && vip.data && Array.isArray(vip.data.busi_vip))
+    const list = hasList ? vip.data.busi_vip : []
     // busi_vip 里同时可能有 svip（概念版）和 tvip（畅听版）两条，
     // 原来的实现直接取 [0] 会导致界面上只显示畅听版、看不出概念版已生效。
-    const svip = list.find((v) => v && v.product_type === 'svip')
-    const tvip = list.find((v) => v && v.product_type === 'tvip')
-    svipActive = !!(svip && Number(svip.is_vip) === 1)
-    tvipActive = !!(tvip && Number(tvip.is_vip) === 1)
-    if (svip && svip.vip_end_time) svipEndTime = svip.vip_end_time
-    if (tvip && tvip.vip_end_time) tvipEndTime = tvip.vip_end_time
-    // 兼容旧字段：优先概念版到期时间
-    vipEndTime = svipEndTime || tvipEndTime || vipEndTime
+    if (hasList) {
+      const svip = list.find((v) => v && v.product_type === 'svip')
+      const tvip = list.find((v) => v && v.product_type === 'tvip')
+      svipActive = !!(svip && Number(svip.is_vip) === 1)
+      tvipActive = !!(tvip && Number(tvip.is_vip) === 1)
+      if (svip && svip.vip_end_time) svipEndTime = svip.vip_end_time
+      if (tvip && tvip.vip_end_time) tvipEndTime = tvip.vip_end_time
+      // 兼容旧字段：优先概念版到期时间
+      vipEndTime = svipEndTime || tvipEndTime || vipEndTime
+    }
 
-    if (svipEndTime || tvipEndTime) {
+    if (hasList && (svipEndTime || tvipEndTime)) {
       const parts = []
       if (svipActive) parts.push(`概念版至 ${svipEndTime || '未知'}`)
       if (tvipActive) parts.push(`畅听版至 ${tvipEndTime || '未知'}`)
@@ -645,12 +683,14 @@ async function executeCheckin(env, accountId, account, settings, { trigger, budg
     // 广告次数未领完 / 听歌未领到：保留标记，交由下一次定时任务自动续跑
     pendingAds: !!result.adPending,
     pendingConcept,
-    // 会员状态：概念版/畅听版分开记录，界面可直接展示
-    svipActive: !!result.svipActive,
-    tvipActive: !!result.tvipActive,
-    svipEndTime: result.svipEndTime || '',
-    tvipEndTime: result.tvipEndTime || '',
     pendingClaim: !result.tokenInvalid && !listenDone,
+  }
+  // 会员状态仅在本次真正执行到 VIP 查询时更新，避免登录失败或网络超时把上次已知到期日清空
+  if (result.ok) {
+    patch.svipActive = !!result.svipActive
+    patch.tvipActive = !!result.tvipActive
+    patch.svipEndTime = result.svipEndTime || ''
+    patch.tvipEndTime = result.tvipEndTime || ''
   }
   if (countedAsFailure) {
     patch.lastAttemptDate = today
@@ -666,7 +706,10 @@ async function executeCheckin(env, accountId, account, settings, { trigger, budg
   // 广告未领完：不写 lastRunDate，等定时任务续跑
   if (finished || nextAttempts >= MAX_ATTEMPTS_PER_DAY) patch.lastRunDate = today
 
-  // 零噪音异常告警：正常完成时重置告警态；仅在失效 / 重试耗尽 / VIP 临期时去重发信
+  // 零噪音异常告警：登录恢复或正常完成时重置告警态；仅在失效 / 重试耗尽 / VIP 临期时去重发信
+  if (!result.tokenInvalid && account.lastAlertType === 'token_invalid') {
+    patch.lastAlertType = ''
+  }
   if (finished && !result.tokenInvalid && conceptDone) {
     if (account.lastAlertType) patch.lastAlertType = ''
   } else if (settings.enableAlertEmail !== false) {
@@ -833,8 +876,9 @@ export async function handleScheduled(env, options = {}) {
   const batch = targets.slice(0, maxAccounts)
   const deferred = targets.slice(maxAccounts)
 
-  if (deferred.length) {
-    const deferredIds = new Set(deferred.map((a) => a.id))
+  const needDeferMark = deferred.filter((a) => a.deferredDate !== now.date)
+  if (needDeferMark.length) {
+    const deferredIds = new Set(needDeferMark.map((a) => a.id))
     await updateAccounts(env, (list) => {
       for (const item of list) {
         if (deferredIds.has(item.id)) item.deferredDate = now.date
@@ -854,9 +898,9 @@ export async function handleScheduled(env, options = {}) {
   }
 
   // 周日刷新 token（北京时间）。
-  // 用 settings.lastRefreshDate 去重：定时任务每 5 分钟触发一次，
-  // 旧实现会在整个周日重复刷新 288 次，白白消耗 KV 写额度并频繁调用酷狗接口。
-  if (settings.autoRefreshToken && now.weekday === 0 && settings.lastRefreshDate !== now.date) {
+  // 仅在无签到任务派发的空闲轮次执行，避免与 3 账号签到叠加撞上 Free 50 次外部 fetch 上限；
+  // 同时用 settings.lastRefreshDate 去重，确保当天只刷新一次。
+  if (batch.length === 0 && settings.autoRefreshToken && now.weekday === 0 && settings.lastRefreshDate !== now.date) {
     await refreshTokens(env)
     await saveSettings(env, { lastRefreshDate: now.date })
   }

@@ -9,9 +9,10 @@ SECRET_KEY=please-change-me
 # 可选：隐藏面板入口前缀；配置后仅 /<ACCESS_PREFIX> 可访问，其余路径返回 404
 # ACCESS_PREFIX=replace-with-random-slug
 
-# 可选：配置后才能用邮箱验证码登录（Resend，免费 100 封/天）
+# 可选：配置后启用邮箱验证码登录与异常邮件告警（Resend，免费 100 封/天）
 # RESEND_API_KEY=re_xxxxxxxxxxxxxxxxxxxx
 # 注意：Resend 默认发件人 onboarding@resend.dev 仅允许发给注册 Resend 的本人邮箱；
-# 如需发往其他邮箱，请绑定已验证域名并设置 EMAIL_FROM：
+# 如需发往其他邮箱，或启用 Cloudflare [[send_email]] 绑定，请配置已验证域名的 EMAIL_FROM：
 # EMAIL_FROM=noreply@yourdomain.com
+# 收件邮箱（用于登录收码与异常告警，也可在登录后于面板设置）：
 # EMAIL_TO=you@example.com

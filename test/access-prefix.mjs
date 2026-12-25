@@ -121,6 +121,17 @@ console.log('\n5. 前缀比较使用常数时间算法（防时序侧信道）')
   check('完整正确前缀通过', exact.status, 200)
 }
 
+console.log('\n6. 含 URL 编码字符的前缀与 Cookie 一致')
+{
+  const env = fakeEnv({ ACCESS_PREFIX: 'sec+ret' })
+  const res = await worker.fetch(req('/sec+ret'), env, ctx)
+  check('含 + 号前缀访问 200', res.status, 200)
+  const setCookie = res.headers.get('Set-Cookie') || ''
+  const cookiePair = setCookie.split(';')[0]
+  const follow = await worker.fetch(req('/api/status', { Cookie: cookiePair }), env, ctx)
+  check('携带回种 Cookie 访问 API 200', follow.status, 200)
+}
+
 console.log(`\n${'='.repeat(48)}`)
 console.log(`通过 ${passed} 项，失败 ${failed} 项`)
 if (failed) process.exitCode = 1

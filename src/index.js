@@ -7,6 +7,7 @@
 
 import { checkQrCode, createQrCode, loginByVerifyCode, loginByToken, sendSmsCode } from './api/auth.js'
 import { fetchUserDetail } from './api/checkin.js'
+import { hasAlertChannel } from './lib/notify.js'
 import {
   bumpFailure,
   clearFailures,
@@ -26,6 +27,7 @@ import {
   sendEmailOtp,
   setEmailTo,
   setPassword,
+  timingSafeEqual,
   verifyEmailOtp,
   verifyPassword,
   verifyRecoveryCode,
@@ -52,21 +54,13 @@ function getAccessPrefix(env) {
   return typeof v === 'string' && v ? v : ''
 }
 
-function constantTimeEqual(a, b) {
-  const x = String(a == null ? '' : a)
-  const y = String(b == null ? '' : b)
-  if (x.length !== y.length) return false
-  let d = 0
-  for (let i = 0; i < x.length; i++) d |= x.charCodeAt(i) ^ y.charCodeAt(i)
-  return d === 0
-}
-
 function hasAccessCookie(request, prefix) {
   const raw = request.headers.get('Cookie') || ''
+  const expected = encodeURIComponent(prefix)
   return raw.split(';').some((part) => {
     const i = part.indexOf('=')
     if (i <= 0) return false
-    return part.slice(0, i).trim() === ACCESS_COOKIE && constantTimeEqual(part.slice(i + 1).trim(), prefix)
+    return part.slice(0, i).trim() === ACCESS_COOKIE && timingSafeEqual(part.slice(i + 1).trim(), expected)
   })
 }
 
@@ -116,10 +110,13 @@ export default {
     const prefixPath = '/' + prefix
     const rawPath = new URL(request.url).pathname
 
-    // 判断是否带前缀
+    // 判断是否带前缀（常数时间比较，避免长度/逐字符时序侧信道）
     let innerPath = null
-    if (rawPath === prefixPath) innerPath = '/'
-    else if (rawPath.startsWith(prefixPath + '/')) innerPath = rawPath.slice(prefixPath.length)
+    const candidate = rawPath.slice(0, prefixPath.length)
+    const nextChar = rawPath.charAt(prefixPath.length)
+    if (timingSafeEqual(candidate, prefixPath) && (nextChar === '' || nextChar === '/')) {
+      innerPath = nextChar === '/' ? rawPath.slice(prefixPath.length) : '/'
+    }
 
     const cookieOk = hasAccessCookie(request, prefix)
 
@@ -244,7 +241,12 @@ async function handleApi(request, env, ctx, url) {
     let recoveryRemaining = 0
 
     if (kvConfigured) {
-      authenticated = await isAuthenticated(request, env)
+      const token = providedToken(request)
+      const statusIp = clientIp(request)
+      if (token && !(await isLockedOut(env, statusIp))) {
+        authenticated = await isAuthenticated(request, env)
+        if (!authenticated) await bumpFailure(env, statusIp)
+      }
       if (authenticated) {
         try {
           accountCount = (await store.getAccounts(env)).length
@@ -265,6 +267,7 @@ async function handleApi(request, env, ctx, url) {
       passwordConfigured: !!(env.ADMIN_PASSWORD || env.ADMIN_TOKEN),
       totpConfigured,
       emailConfigured: hasEmailChannel(env),
+      alertEmailConfigured: hasAlertChannel(env),
       emailToConfigured: !!mailbox,
       emailTo: authenticated ? mailbox : '',
       recoveryConfigured: recoveryRemaining > 0,
@@ -569,11 +572,19 @@ async function handleApi(request, env, ctx, url) {
         t1: result.account.t1 || account.t1,
         vipType: result.account.vipType || account.vipType,
         vipToken: result.account.vipToken || account.vipToken,
+        lastAlertType: '',
       }
       if (result.account.token && result.account.token !== account.token) patch.token = result.account.token
       await store.updateAccounts(env, (list) => {
         const target = list.find((a) => a.id === id)
-        if (target) Object.assign(target, patch)
+        if (target) {
+          Object.assign(target, patch)
+          if (target.lastStatus === 'token_invalid') {
+            target.lastStatus = 'idle'
+            target.lastRunDate = ''
+            target.lastMessage = patch.token ? 'token 已刷新，等待执行' : 'token 校验有效，等待执行'
+          }
+        }
         return list
       })
       return json({ ok: true, message: patch.token ? 'token 已刷新' : 'token 仍然有效，无需刷新' })

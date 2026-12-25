@@ -180,6 +180,7 @@ function createEnv(options) {
         pushConfigured: !!opts.pushConfigured,
         totpConfigured: !!opts.totp,
         emailConfigured: !!opts.email,
+        alertEmailConfigured: !!opts.alertEmail,
         emailTo: opts.emailTo || '',
         recoveryRemaining: Number(opts.recoveryRemaining || 0),
         authenticated: authed,
@@ -642,6 +643,16 @@ console.log('\n5. 登录方式记忆与执行进度')
   const tag = window.document.querySelector('table .tag-pending')
   checkTruthy('pendingConcept 显示待升级标签', !!tag)
   check('待升级标签文案正确', tag ? tag.textContent : '', '待升级')
+}
+{
+  // 仅配置 Cloudflare [[send_email]]（alertEmailConfigured=true）时，收码邮箱不误报未配置发信服务
+  const { window, script } = createEnv({ email: false, alertEmail: true })
+  window.localStorage.setItem('kg_worker_token', 'admin')
+  window.eval(script)
+  await tick(60)
+  window.document.querySelector('[data-tab="settings"]').dispatchEvent(new window.Event('click'))
+  await tick()
+  check('配置原生告警邮件通道时不误报未配置发信服务', window.document.body.textContent.includes('服务端未配置发信服务'), false)
 }
 console.log(`\n${'='.repeat(48)}`)
 console.log(`通过 ${passed} 项，失败 ${failed} 项`)

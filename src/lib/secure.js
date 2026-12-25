@@ -89,7 +89,9 @@ export async function decryptSecret(value, secret, aad = '') {
   if (!isEncrypted(value)) return value
   if (!secret) return ''
   try {
-    const [ver, ivPart, dataPart] = value.split(':')
+    const parts = value.split(':')
+    if (parts.length !== 3) return ''
+    const [ver, ivPart, dataPart] = parts
     if (!ivPart || !dataPart) return ''
     if (ver === V2) {
       const context = String(aad || 'default')

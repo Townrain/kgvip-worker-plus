@@ -114,6 +114,19 @@ console.log('\n4. 账号去重与脱敏')
   check('保留原 id', first.account.id, accounts[0].id)
   check('更新为最新 token', first.account.token, 't2')
 
+  // 账号重新登录覆盖（upsertAccount）应自动清空旧的告警态、失败计数与待办标记
+  accounts[0].lastAlertType = 'token_invalid'
+  accounts[0].lastAlertKey = '2026-12-25:token_invalid'
+  accounts[0].attemptsToday = 3
+  accounts[0].lastAttemptDate = '2026-12-25'
+  accounts[0].pendingConcept = true
+  accounts[0].deferredDate = '2026-12-25'
+  const relogin = store.upsertAccount(accounts, store.newAccountRecord({ userid: '100', token: 't2-fresh', source: 'qr' }))
+  check('重新登录清空 lastAlertType', relogin.account.lastAlertType, '')
+  check('重新登录清空当日失败计数', relogin.account.attemptsToday, 0)
+  check('重新登录清空 pendingConcept', relogin.account.pendingConcept, false)
+  check('重新登录清空 deferredDate', relogin.account.deferredDate, '')
+
   store.upsertAccount(accounts, store.newAccountRecord({ userid: '200', token: 't3', source: 'qr' }))
   check('不同 userid 新增', accounts.length, 2)
 
@@ -264,6 +277,13 @@ console.log('\n11. v1 密文兼容与 v2 AAD 防跨账号密文替换')
   ]))
   const tampered = await store.getAccounts(env)
   check('跨账号挪用 v2 密文解密失败（AAD 防篡改）', tampered[0].token, '')
+
+  // 畸形 v2 信封（多余分段）必须解密失败
+  env._set('kg:accounts', JSON.stringify([
+    { id: 'acc_legacy', name: '旧账号', userid: '111', token: upgradedRaw[0].token + ':extra', vipToken: '' },
+  ]))
+  const malformed = await store.getAccounts(env)
+  check('多余分段的畸形 v2 密文解密失败', malformed[0].token, '')
 }
 
 console.log(`\n${'='.repeat(48)}`)

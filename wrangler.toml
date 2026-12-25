@@ -7,10 +7,18 @@ compatibility_date = "2026-12-01"
 workers_dev = true
 preview_urls = false
 
-# 轻量可观测性日志：仅记录业务 console 输出，关闭每次调用的噪音元数据日志
+# 轻量可观测性：开启业务日志（关闭每次调用的噪音元数据日志）与低采样链路追踪，并脱敏 URL 查询串
+[observability]
+enabled = true
+redact_query_string = true
+
 [observability.logs]
 enabled = true
 invocation_logs = false
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.05
 
 # 每 5 分钟检查一次：账号到达设定的签到时间且当天未执行过时自动签到
 [triggers]
@@ -29,7 +37,8 @@ id = "在此填入你自己的 KV 命名空间 ID"
 # custom_domain = true
 
 # 可选：Cloudflare Workers 原生 Email Sending 异常告警（Free 计划免费发往已验证邮箱，零外部 fetch 消耗）
-# 配置前需在 Cloudflare 控制台启用 Email Sending 并验证收件邮箱；同时配置 EMAIL_FROM 环境变量
+# 配置前需在 Cloudflare 控制台启用 Email Sending、接入发信域名并验证收件邮箱；
+# 同时配置 EMAIL_FROM（须属于已接入发信域名）与 EMAIL_TO（或在面板设置「收码邮箱」）
 # [[send_email]]
 # name = "EMAIL"
 # destination_address = "you@example.com"

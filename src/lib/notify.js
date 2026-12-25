@@ -166,7 +166,12 @@ export async function sendAlertEmail(env, alert, options = {}) {
       })
       return { ok: true, channel: 'cloudflare' }
     } catch (error) {
-      console.error('Cloudflare send_email alert failed:', error && error.message ? error.message : error)
+      console.error(JSON.stringify({
+        event: 'alert_email_failed',
+        channel: 'cloudflare',
+        code: error && error.code ? error.code : undefined,
+        error: error && error.message ? error.message : String(error),
+      }))
       // 若同时配置了 Resend 则继续降级尝试
       if (!env.RESEND_API_KEY) {
         return { ok: false, channel: 'cloudflare', message: String(error && error.message ? error.message : error) }
@@ -196,12 +201,20 @@ export async function sendAlertEmail(env, alert, options = {}) {
       }
       const res = await fetch('https://api.resend.com/emails', init)
       if (!res.ok) {
-        console.error('Resend alert failed: HTTP', res.status)
+        console.error(JSON.stringify({
+          event: 'alert_email_failed',
+          channel: 'resend',
+          status: res.status,
+        }))
         return { ok: false, channel: 'resend', message: `HTTP ${res.status}` }
       }
       return { ok: true, channel: 'resend' }
     } catch (error) {
-      console.error('Resend alert error:', error && error.message ? error.message : error)
+      console.error(JSON.stringify({
+        event: 'alert_email_failed',
+        channel: 'resend',
+        error: error && error.message ? error.message : String(error),
+      }))
       return { ok: false, channel: 'resend', message: String(error && error.message ? error.message : error) }
     }
   }

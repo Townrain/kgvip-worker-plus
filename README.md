@@ -70,7 +70,7 @@ Townrain/kgvip-worker-plus   (概念版 VIP 完整链路 + 时间漂移 + 隐蔽
   - 会话令牌优先走轻量 KV 鉴权（日常请求与轮询零 PBKDF2 开销），新口令改用 Workers Free 10 ms CPU 安全的 `PBKDF2 25k + SECRET_KEY pepper`；KV 凭据升级为 `v2:`（HKDF-SHA256 + AES-256-GCM + AAD 防跨账号密文替换，无缝兼容 `v1:`）
   - 全部出站 `fetch()` 挂载 `AbortSignal.timeout(10000)`；token 失效时自动尝试单次 `loginByToken` 续期自救；Cron 单轮最多派发 3 个账号并无损延后至下一轮，确保不撞 Free 计划 50 次外部子请求上限
   - **零噪音异常邮件告警**：日常成功不打扰，仅在登录失效自救失败、当日重试耗尽或概念版 VIP 剩余 < 48 小时未续上时去重发信，优先支持 Cloudflare Free 原生 `[[send_email]]`（零外链配额）并复用 Resend
-- **完备的离线测试**：离线测试 **543 项**（上游 380 项 + 本分支新增 163 项），覆盖加密签名、面板鉴权、KV 加密与迁移、调度漂移、签到编排、异常告警、前端交互、隐蔽入口与 API 回归，全程不联网
+- **完备的离线测试**：离线测试 **578 项**（上游 380 项 + 本分支新增 198 项），覆盖加密签名、面板鉴权、KV 加密与迁移、调度漂移、签到编排、异常告警、前端交互、隐蔽入口与 API 回归，全程不联网
 
 > [!IMPORTANT]
 > `/youth/*` 接口族必须使用**标准 Android 签名**（`encryptType: 'android'`），不能使用概念版客户端的 `lite` 签名。
@@ -137,9 +137,9 @@ id = "这里替换成上一步输出的 32 位 id"
 | `ADMIN_PASSWORD` | **必填** | 初始管理口令（至少 8 位，首次登录使用） |
 | `SECRET_KEY` | **强烈建议** | 用于 AES-GCM 加密 KV 中的账号 `token` 与 TOTP 密钥（未配置则 `token` 以明文保存） |
 | `ACCESS_PREFIX` | 可选 | 隐蔽入口路径前缀（建议 ≥12 位随机字符）；配置后仅 `/<前缀>` 可进入面板，其余路径 404 |
-| `RESEND_API_KEY` | 可选 | 配置后启用邮箱验证码登录（[Resend](https://resend.com/) 免费档 100 封/天） |
-| `EMAIL_FROM` | 可选 | Resend 发件人（默认 `onboarding@resend.dev` 仅可发往注册 Resend 的本人邮箱） |
-| `EMAIL_TO` | 可选 | 默认收码邮箱（也可在登录后于面板「设置 → 登录与安全」中配置） |
+| `RESEND_API_KEY` | 可选 | 配置后启用邮箱验证码登录与异常邮件告警（[Resend](https://resend.com/) 免费档 100 封/天） |
+| `EMAIL_FROM` | 可选 | 发件人地址（Resend 默认 `onboarding@resend.dev` 仅可发往注册本人邮箱；启用 Cloudflare `[[send_email]]` 时须为已接入发信域名的地址） |
+| `EMAIL_TO` | 可选 | 默认收码邮箱，兼作异常告警收件人（也可在登录后于面板「设置 → 登录与安全」中配置） |
 
 ```bash
 npx wrangler secret put ADMIN_PASSWORD
@@ -280,7 +280,7 @@ npx wrangler deploy
 | `POST` | `/api/auth/sms/login` | 酷狗手机验证码登录并加入托管 |
 | `GET` | `/api/auth/qr/create` | 获取酷狗官方登录二维码 |
 | `GET` | `/api/auth/qr/check?key=` | 轮询扫码状态（`4` = 授权成功并自动入库） |
-| `GET` / `POST` | `/api/settings` | 读取 / 更新全局设置（含 `timeDriftMinutes`） |
+| `GET` / `POST` | `/api/settings` | 读取 / 更新全局设置（含 `timeDriftMinutes` 与 `enableAlertEmail`） |
 | `GET` / `DELETE` | `/api/logs` | 读取 / 清空最近 100 条运行日志 |
 | `POST` | `/api/refresh-tokens` | 批量刷新全部启用账号 token |
 | `POST` | `/api/run-scheduled` | 手动触发一次定时任务检查（调试用） |

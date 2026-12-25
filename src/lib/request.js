@@ -144,7 +144,7 @@ export async function kugouRequest(options) {
       }
     }
 
-    const ok = !(body && typeof body === 'object' && (body.status === 0 || (body.error_code && body.error_code !== 0)))
+    const ok = response.ok !== false && !(body && typeof body === 'object' && (body.status === 0 || (body.error_code && body.error_code !== 0)))
     return {
       status: ok ? 200 : 502,
       body,
@@ -158,7 +158,7 @@ export async function kugouRequest(options) {
       : String(error && error.message ? error.message : error)
     return {
       status: 502,
-      body: { status: 0, msg },
+      body: { status: 0, msg, networkError: true },
       setCookie: [],
       headers: {},
     }

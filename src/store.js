@@ -382,8 +382,21 @@ export function newAccountRecord({
     adTier: 'unknown',
     /** 广告次数尚未领完，等待定时任务续跑 */
     pendingAds: false,
+    /** 概念版升级待重试 */
+    pendingConcept: false,
     /** 听歌未领到，等待定时任务重试 */
     pendingClaim: false,
+    /** 单轮 Cron 限流延后标记 */
+    deferredDate: '',
+    /** 当日失败尝试计数 */
+    attemptsToday: 0,
+    lastAttemptDate: '',
+    /** 当日总执行次数 */
+    runsToday: 0,
+    lastRunDay: '',
+    /** 最近告警去重状态（重新登录覆盖时自动重置） */
+    lastAlertType: '',
+    lastAlertKey: '',
   }
 }
 

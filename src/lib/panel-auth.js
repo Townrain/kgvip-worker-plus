@@ -152,7 +152,8 @@ export async function verifyPassword(env, password) {
   const rec = await readJson(env, PASSWORD_KEY)
   if (rec && rec.hash) {
     if (rec.algo === 'pbkdf2-sha256') {
-      const input = rec.peppered && env.SECRET_KEY ? `${env.SECRET_KEY}:${password}` : password
+      if (rec.peppered && !env.SECRET_KEY) return false
+      const input = rec.peppered ? `${env.SECRET_KEY}:${password}` : password
       const hash = await pbkdf2Hex(input, rec.salt, Number(rec.iterations) || 100000)
       return timingSafeEqual(hash, rec.hash)
     }
@@ -645,7 +646,7 @@ export async function getRecoveryRemaining(env) {
 /** 用恢复码登录：用掉一个即作废 */
 export async function verifyRecoveryCode(env, { code, ip, ua } = {}) {
   const normalized = normalizeRecoveryCode(code)
-  if (normalized.length !== 8) return { ok: false, message: '恢复码格式不正确（XXXXXXXX-XXXX 或 8 位字符）' }
+  if (normalized.length !== 8) return { ok: false, message: '恢复码格式不正确（XXXX-XXXX 或 8 位字符）' }
   const list = await readJson(env, RECOVERY_KEY)
   if (!Array.isArray(list) || !list.length) return { ok: false, message: '尚未生成恢复码' }
   let index = -1

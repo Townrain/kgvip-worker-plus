@@ -145,6 +145,71 @@ console.log('\n4. 会话令牌优先校验（不触发 PBKDF2 慢哈希）')
   check('直接携带管理口令仍可回退通过', resPwd.status, 200)
 }
 
+console.log('\n5. /api/status 失败限流与告警通道状态')
+{
+  const env = fakeEnv({
+    EMAIL: { send: async () => ({ messageId: 'm1' }) },
+  })
+  await setPassword(env, 'status-lock-pass-2026')
+
+  // 无凭据查询状态：暴露 alertEmailConfigured（支持原生 [[send_email]]）且不计失败
+  const pubRes = await worker.fetch(apiReq('/api/status', { token: '' }), env, ctx)
+  const pubData = await pubRes.json()
+  check('原生 EMAIL 绑定时 alertEmailConfigured 为真', pubData.alertEmailConfigured, true)
+  check('无 Resend 时 emailConfigured 仍为假', pubData.emailConfigured, false)
+
+  // 同一 IP 连续 10 次带错误口令打 /api/status 必须触发锁定，阻止无限爆破与 PBKDF2 放大
+  let pwdReads = 0
+  const rawGet = env.KG_KV.get
+  env.KG_KV.get = async (k) => {
+    if (k === 'kg:panel:password') pwdReads++
+    return rawGet(k)
+  }
+  const bruteReq = (tok) => new Request('https://example.com/api/status', {
+    headers: { 'X-Admin-Token': tok, 'CF-Connecting-IP': '8.8.8.8' },
+  })
+  for (let i = 0; i < 10; i++) {
+    await worker.fetch(bruteReq('wrong-guess-' + i), env, ctx)
+  }
+  const readsAtLock = pwdReads
+  const lockedRes = await worker.fetch(bruteReq('status-lock-pass-2026'), env, ctx)
+  const lockedData = await lockedRes.json()
+  check('锁定后 /api/status 即使给正确口令也不通过', lockedData.authenticated, false)
+  check('锁定后 /api/status 不再触发 PBKDF2 读取', pwdReads, readsAtLock)
+}
+
+console.log('\n6. POST /api/accounts/:id/refresh-token 恢复失效账号状态')
+{
+  const env = fakeEnv()
+  await store.updateAccounts(env, (list) => {
+    const rec = store.newAccountRecord({ userid: '10099', token: 'old-tok', name: '待恢复', source: 'qr' })
+    rec.lastStatus = 'token_invalid'
+    rec.lastRunDate = '2026-12-25'
+    rec.lastAlertType = 'token_invalid'
+    list.push(rec)
+    return list
+  })
+  const id = (await store.getAccounts(env))[0].id
+  const origFetch = globalThis.fetch
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    headers: new Headers({ 'Content-Type': 'application/json' }),
+    text: async () => JSON.stringify({ status: 1, data: { userid: 10099, token: 'new-fresh-tok', t1: 't1' } }),
+  })
+  try {
+    const res = await worker.fetch(apiReq(`/api/accounts/${id}/refresh-token`, { method: 'POST' }), env, ctx)
+    check('手动续期返回 200', res.status, 200)
+    const saved = (await store.getAccounts(env))[0]
+    check('新 token 已写入', saved.token, 'new-fresh-tok')
+    check('失效状态已重置为 idle', saved.lastStatus, 'idle')
+    check('已清空 lastRunDate 允许当天重新执行', saved.lastRunDate, '')
+    check('已清空 lastAlertType 重置告警去重', saved.lastAlertType, '')
+  } finally {
+    globalThis.fetch = origFetch
+  }
+}
+
 console.log(`\n${'='.repeat(48)}`)
 console.log(`通过 ${passed} 项，失败 ${failed} 项`)
 if (failed) process.exitCode = 1

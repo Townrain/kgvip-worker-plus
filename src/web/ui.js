@@ -1048,7 +1048,7 @@ const APP_JS = String.raw`
     return '<div class="card"><h2>登录与安全</h2>' +
       '<div class="field"><span>验证器（TOTP）</span>' + totpBlock + '</div>' +
       '<div class="field"><span>一次性恢复码</span>' + recoveryBlock + '</div>' +
-      '<label class="field"><span>收码邮箱' + (st.emailConfigured ? '' : '（服务端未配置发信服务）') + '</span>' +
+      '<label class="field"><span>收码邮箱' + (st.emailConfigured || st.alertEmailConfigured ? '' : '（服务端未配置发信服务）') + '</span>' +
       '<div class="row-resp">' +
       '<input id="set-email" type="email" placeholder="you@example.com" value="' + esc(st.emailTo || '') + '">' +
       '<button class="btn" data-action="save-email">保存</button></div></label>' +

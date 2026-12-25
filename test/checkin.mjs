@@ -578,6 +578,44 @@ console.log('\n12. Token 失效单次自动续期自救')
   check('续期仅尝试一次不循环', api.calls.refresh, 1)
   check('不继续调用听歌接口', api.calls.listen, 0)
 }
+{
+  // 续期成功但二次 fetchUserDetail 超时：必须保存新 token 且不误判 tokenInvalid
+  const env = fakeEnv()
+  await store.saveSettings(env, { adRounds: 0, adIntervalSeconds: 0, enableAlertEmail: false })
+  await store.updateAccounts(env, (list) => {
+    list.push(store.newAccountRecord({ userid: '8101', token: 'old-token', source: 'qr' }))
+    return list
+  })
+  const id = (await store.getAccounts(env))[0].id
+  let detailCount = 0
+  const api = fakeApi({
+    detail: () => {
+      detailCount++
+      if (detailCount === 1) return { status: 0, error_code: 20018 }
+      return { status: 0, msg: '请求超时（10s）', networkError: true }
+    },
+    refresh: () => ({
+      ok: true,
+      account: { token: 'fresh-saved-despite-timeout', t1: 't1-new', vipType: 6, vipToken: 'vt' },
+    }),
+  })
+  const res = await runCheckinForAccount(env, id, { trigger: 'cron', budgetMs: 60000, api })
+  const saved = (await store.getAccounts(env))[0]
+  check('续期后二次校验超时不判 tokenInvalid', !res.tokenInvalid, true)
+  check('续期后二次校验超时仍落库新 token', saved.token, 'fresh-saved-despite-timeout')
+  check('续期后二次校验超时允许继续重试', saved.lastRunDate, '')
+}
+{
+  // 登录失效后若自动续期本身网络超时，应按可重试处理而非立即判死
+  const env = fakeEnv()
+  const api = fakeApi({
+    detail: () => ({ status: 0, error_code: 20018 }),
+    refresh: () => ({ ok: false, error: { code: 0, message: '请求超时（10s）', raw: { status: 0, msg: '请求超时（10s）', networkError: true } } }),
+  })
+  const res = await performCheckin(env, ACCOUNT, SETTINGS, { budgetMs: 60000, api })
+  check('续期网络超时不误判 tokenInvalid', !res.tokenInvalid, true)
+  check('续期网络超时返回失败等待重试', res.ok, false)
+}
 
 // ============ 13. Cron 单轮账号数上限与无损延后 ============
 
@@ -621,6 +659,32 @@ console.log('\n13. Cron 单轮派发上限与延后队列')
   const after = await store.getAccounts(env)
   check('5 个账号全部在当天完成', after.every((a) => a.lastRunDate === TODAY), true)
   check('延后标记全部清空', after.every((a) => !a.deferredDate), true)
+}
+{
+  // 周日有签到派发时不叠加周日刷新，推迟到空闲轮次再刷新（防撞 50 子请求上限）
+  const env = fakeEnv()
+  await store.saveSettings(env, {
+    adRounds: 0,
+    adIntervalSeconds: 0,
+    timeDriftMinutes: 0,
+    catchUp: false,
+    autoRefreshToken: true,
+    enableAlertEmail: false,
+  })
+  await store.updateAccounts(env, (list) => {
+    list.push(store.newAccountRecord({ userid: '9101', token: 'tok-sun', name: '周日号', signTime: '00:00', source: 'qr' }))
+    return list
+  })
+  const api = fakeApi()
+  const sundayBusy = { date: TODAY, time: '00:00', minutes: 0, weekday: 0 }
+  const r1 = await handleScheduled(env, { now: sundayBusy, api })
+  check('周日有签到任务时正常派发签到', r1.dispatched, 1)
+  check('周日忙碌轮次暂不执行 token 批量刷新', (await store.getSettings(env)).lastRefreshDate, '')
+
+  // 停用账号后进入空闲轮次（避免真实外网 fetch）：应触发周日刷新并写 lastRefreshDate
+  await store.updateAccounts(env, (list) => { list[0].enabled = false; return list })
+  await handleScheduled(env, { now: { date: TODAY, time: '00:05', minutes: 5, weekday: 0 }, api })
+  check('周日空闲轮次执行 token 刷新并记录日期', (await store.getSettings(env)).lastRefreshDate, TODAY)
 }
 
 console.log(`\n${'='.repeat(48)}`)

@@ -253,10 +253,61 @@ console.log('\n5. kugouRequest 超时保护')
     const res = await kugouRequest({ url: '/v3/get_my_info', timeoutMs: 2000 })
     check('出站请求挂载了 AbortSignal', !!receivedSignal, true)
     check('超时返回 502 状态', res.status, 502)
+    check('超时标记 networkError', res.body && res.body.networkError, true)
     check('超时文案友好可读', res.body && res.body.msg, '请求超时（2s）')
+
+    // HTTP 502 非 JSON 响应也应识别为失败（502）而非 200
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 502,
+      headers: new Headers({ 'Content-Type': 'text/html' }),
+      text: async () => '<html>502 Bad Gateway</html>',
+    })
+    const badGateway = await kugouRequest({ url: '/v3/get_my_info' })
+    check('上游 502 HTML 返回 502 状态', badGateway.status, 502)
   } finally {
     globalThis.fetch = origFetch
   }
+}
+
+console.log('\n6. 请求超时不会误判为 token_invalid 或误发失效告警')
+{
+  const sentList = []
+  const env = fakeEnv({
+    EMAIL_TO: 'me@example.com',
+    EMAIL: { send: async (msg) => { sentList.push(msg) } },
+  })
+  await store.saveSettings(env, { adRounds: 0, adIntervalSeconds: 0, enableAlertEmail: true })
+  await store.updateAccounts(env, (list) => {
+    const rec = store.newAccountRecord({ userid: '88009900', token: 'good-tok', name: '超时号', source: 'qr' })
+    rec.svipActive = true
+    rec.svipEndTime = '2027-03-01 00:00:00'
+    list.push(rec)
+    return list
+  })
+  const id = (await store.getAccounts(env))[0].id
+
+  let refreshCalled = 0
+  const timeoutApi = {
+    fetchUserDetail: async () => ({ status: 0, msg: '请求超时（10s）', networkError: true }),
+    loginByToken: async () => { refreshCalled++; return { ok: false } },
+    reportListenSong: async () => ({ status: 1 }),
+    reportAdPlay: async () => ({ status: 0, error_code: 30002 }),
+    fetchVipMonthRecord: async () => ({ status: 1, data: { list: [] } }),
+    upgradeConceptVip: async () => ({ status: 1 }),
+    fetchVipDetail: async () => ({ status: 1, data: { busi_vip: [] } }),
+    registerDevice: async () => ({ ok: true, dfid: '-' }),
+  }
+
+  const res = await runCheckinForAccount(env, id, { trigger: 'cron', budgetMs: 10000, api: timeoutApi })
+  const saved = (await store.getAccounts(env))[0]
+  check('超时不标记 tokenInvalid', !res.tokenInvalid, true)
+  check('超时不浪费 loginByToken 调用', refreshCalled, 0)
+  check('超时落库为可重试 failed 而非 token_invalid', saved.lastStatus, 'failed')
+  check('超时不写 lastRunDate（允许当天重试）', saved.lastRunDate, '')
+  check('超时不误发登录失效告警邮件', sentList.length, 0)
+  check('超时保留既有概念版 VIP 有效期', saved.svipEndTime, '2027-03-01 00:00:00')
+  check('超时保留既有概念版激活状态', saved.svipActive, true)
 }
 
 console.log(`\n${'='.repeat(48)}`)
