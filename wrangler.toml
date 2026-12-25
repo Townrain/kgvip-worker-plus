@@ -1,11 +1,16 @@
 name = "kg-qiandao-worker"
 main = "src/index.js"
-compatibility_date = "2025-01-01"
+compatibility_date = "2026-12-01"
 
 # 发布版默认开启 workers.dev 子域名，方便快速试用；
 # 想只走自己的域名，就把它改成 false 并配置下面的 [[routes]]
 workers_dev = true
 preview_urls = false
+
+# 轻量可观测性日志：仅记录业务 console 输出，关闭每次调用的噪音元数据日志
+[observability.logs]
+enabled = true
+invocation_logs = false
 
 # 每 5 分钟检查一次：账号到达设定的签到时间且当天未执行过时自动签到
 [triggers]
@@ -22,3 +27,9 @@ id = "在此填入你自己的 KV 命名空间 ID"
 # [[routes]]
 # pattern = "kg.example.com"
 # custom_domain = true
+
+# 可选：Cloudflare Workers 原生 Email Sending 异常告警（Free 计划免费发往已验证邮箱，零外部 fetch 消耗）
+# 配置前需在 Cloudflare 控制台启用 Email Sending 并验证收件邮箱；同时配置 EMAIL_FROM 环境变量
+# [[send_email]]
+# name = "EMAIL"
+# destination_address = "you@example.com"

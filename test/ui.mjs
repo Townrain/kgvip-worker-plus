@@ -118,6 +118,7 @@ const SETTINGS = {
   autoRefreshToken: true,
   catchUp: false,
   enableDeviceRegister: false,
+  enableAlertEmail: true,
 }
 
 function createEnv(options) {
@@ -506,14 +507,17 @@ console.log('\n4. 页面交互')
   checkTruthy('设置页渲染', !!window.document.getElementById('set-rounds'))
   check('设置页回显广告次数', window.document.getElementById('set-rounds').value, '8')
   check('设置页回显时间漂移', window.document.getElementById('set-drift').value, '30')
+  check('设置页回显异常邮件告警开启', window.document.getElementById('set-alert').checked, true)
 
-  // 点击保存设置应带上 timeDriftMinutes
+  // 点击保存设置应带上 timeDriftMinutes 与 enableAlertEmail
   window.document.getElementById('set-drift').value = '45'
+  window.document.getElementById('set-alert').checked = false
   window.document.querySelector('[data-action="save-settings"]').dispatchEvent(new window.Event('click'))
   await tick(60)
   const fullSettingCall = calls.filter((c) => c.path === '/api/settings' && c.options && c.options.method === 'POST').pop()
   checkTruthy('保存设置发起了 POST', !!fullSettingCall)
   check('保存设置携带 timeDriftMinutes', JSON.parse(fullSettingCall.options.body).timeDriftMinutes, 45)
+  check('保存设置携带 enableAlertEmail', JSON.parse(fullSettingCall.options.body).enableAlertEmail, false)
 
   // 全局设置的时间也需要确认按钮，可提交时变绿
   const settingTime = window.document.querySelector('[data-setting-time]')

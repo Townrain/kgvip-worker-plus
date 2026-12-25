@@ -4,6 +4,7 @@
 
 import { loginByToken, registerDevice } from './api/auth.js'
 import { fetchUserDetail, fetchVipDetail, fetchVipMonthRecord, reportAdPlay, reportListenSong, upgradeConceptVip } from './api/checkin.js'
+import { evaluateAlert, sendAlertEmail } from './lib/notify.js'
 import { appendLog, getAccounts, getDevice, getSettings, saveSettings, RUNNING_STALE_MS, updateAccounts } from './store.js'
 
 export function sleep(ms) {
@@ -28,6 +29,8 @@ const BATCH_TOTAL_BUDGET_MS = 55000
 const LOCK_RETRY_DELAY_MS = 3000
 /** 同一账号每天的自动执行次数上限（含广告续跑），防止异常情况下无休止重试 */
 const MAX_RUNS_PER_DAY = 20
+/** 单次 Cron 最多派发的账号数（Free 计划单次调用上限 50 次外部 fetch；每账号最坏 ~14 次，3 个安全留余量） */
+const MAX_ACCOUNTS_PER_CRON = 3
 
 /**
  * 执行中「进度」写回 KV 的策略。
@@ -216,6 +219,7 @@ export async function performCheckin(env, account, settings, hooks = {}) {
   // 允许注入接口实现，便于测试与将来替换
   const api = Object.assign({
     registerDevice,
+    loginByToken,
     fetchUserDetail,
     reportListenSong,
     reportAdPlay,
@@ -253,7 +257,37 @@ export async function performCheckin(env, account, settings, hooks = {}) {
     return { ok: false, steps, nickname: runtime.name, message: '网络请求失败', dfid: runtime.dfid }
   }
 
-  const nickname = detail && detail.status === 1 && detail.data ? detail.data.nickname : ''
+  let nickname = detail && detail.status === 1 && detail.data ? detail.data.nickname : ''
+  let refreshedTokens = null
+
+  // 登录态失效时尝试单次受控自动续期（不循环刷新，避免触发风控）
+  if (!nickname && runtime.token) {
+    try {
+      const refreshed = await api.loginByToken(device, {
+        token: runtime.token,
+        userid: runtime.userid,
+        t1: runtime.t1,
+      })
+      if (refreshed && refreshed.ok && refreshed.account && refreshed.account.token) {
+        runtime.token = refreshed.account.token
+        runtime.t1 = refreshed.account.t1 || runtime.t1
+        runtime.vipType = refreshed.account.vipType || runtime.vipType
+        runtime.vipToken = refreshed.account.vipToken || runtime.vipToken
+        refreshedTokens = {
+          token: runtime.token,
+          t1: runtime.t1,
+          vipType: runtime.vipType,
+          vipToken: runtime.vipToken,
+        }
+        await record('自动续期', true, '检测到登录态失效，已自动刷新 token')
+        detail = await api.fetchUserDetail(device, runtime)
+        nickname = detail && detail.status === 1 && detail.data ? detail.data.nickname : ''
+      }
+    } catch {
+      // 续期异常按原失效流程处理，不阻断落库与告警
+    }
+  }
+
   if (!nickname) {
     await record('登录校验', false, `token 失效或账号异常（${describeError(detail)}）`)
     return {
@@ -509,6 +543,7 @@ export async function performCheckin(env, account, settings, hooks = {}) {
     svipActive,
     tvipActive,
     dfid: runtime.dfid,
+    refreshedTokens,
     message: `${listenText} · ${conceptText} · ${adText}${failedSteps ? ` · ${failedSteps} 步异常` : ''}`,
   }
 }
@@ -547,7 +582,8 @@ export async function runCheckinForAccount(env, accountId, options = {}) {
 
 async function executeCheckin(env, accountId, account, settings, { trigger, budgetMs, api }) {
   const startedAt = new Date().toISOString()
-  const today = shanghaiNow().date
+  const nowBj = shanghaiNow()
+  const today = nowBj.date
   // 失败次数按天累计，用于限制补签模式下的重试；正常续跑不计入
   const attemptsToday = account.lastAttemptDate === today ? Number(account.attemptsToday) || 0 : 0
   // 每天的总执行次数（含广告续跑），用于兜底防止无休止重试
@@ -605,6 +641,7 @@ async function executeCheckin(env, accountId, account, settings, { trigger, budg
     lastMessage: result.message || (result.ok ? '完成' : '失败'),
     lastSteps: result.steps || [],
     progress: null,
+    deferredDate: '',
     // 广告次数未领完 / 听歌未领到：保留标记，交由下一次定时任务自动续跑
     pendingAds: !!result.adPending,
     pendingConcept,
@@ -624,9 +661,33 @@ async function executeCheckin(env, accountId, account, settings, { trigger, budg
   if (result.adTier && result.adTier !== 'unknown') patch.adTier = result.adTier
   if (result.vipEndTime) patch.vipEndTime = result.vipEndTime
   if (result.dfid) patch.dfid = result.dfid
+  if (result.refreshedTokens) Object.assign(patch, result.refreshedTokens)
   // 已跑完（含新账号无广告活动）或 token 失效：当天不再重复；
   // 广告未领完：不写 lastRunDate，等定时任务续跑
   if (finished || nextAttempts >= MAX_ATTEMPTS_PER_DAY) patch.lastRunDate = today
+
+  // 零噪音异常告警：正常完成时重置告警态；仅在失效 / 重试耗尽 / VIP 临期时去重发信
+  if (finished && !result.tokenInvalid && conceptDone) {
+    if (account.lastAlertType) patch.lastAlertType = ''
+  } else if (settings.enableAlertEmail !== false) {
+    const alert = evaluateAlert({
+      account,
+      result,
+      finished,
+      conceptDone,
+      attemptsToday: nextAttempts,
+      maxAttempts: MAX_ATTEMPTS_PER_DAY,
+      today,
+      beijingTime: `${nowBj.date} ${nowBj.time}`,
+    })
+    if (alert) {
+      const sent = await sendAlertEmail(env, alert)
+      if (sent && sent.ok) {
+        patch.lastAlertType = alert.type
+        patch.lastAlertKey = alert.key
+      }
+    }
+  }
 
   await patchAccount(env, accountId, patch)
 
@@ -753,8 +814,8 @@ export async function handleScheduled(env, options = {}) {
     if (account.lastRunDay === now.date && (Number(account.runsToday) || 0) >= MAX_RUNS_PER_DAY) return false
     // 已重试满次数则当天不再尝试
     if (account.lastAttemptDate === now.date && (Number(account.attemptsToday) || 0) >= MAX_ATTEMPTS_PER_DAY) return false
-    // 广告未领完 / 听歌未领到 / 概念版未升级：不挑时间，直接续跑
-    if (account.pendingAds || account.pendingClaim || account.pendingConcept) return true
+    // 广告未领完 / 听歌未领到 / 概念版未升级 / 上轮限流延后：不挑时间，直接续跑
+    if (account.pendingAds || account.pendingClaim || account.pendingConcept || account.deferredDate === now.date) return true
     // 按「设定时间 + 当天随机漂移」判定是否到点（漂移同一天内恒定，不会重复触发）
     const driftMinutes = Number(settings.timeDriftMinutes) || 0
     if (isSignDue(account, now, driftMinutes)) return true
@@ -762,9 +823,29 @@ export async function handleScheduled(env, options = {}) {
     return false
   })
 
+  // 优先执行续跑/延后队列，并限制单次 Cron 最多派发账号数（保护 Free 50 次外部 fetch 配额）
+  const isPriority = (a) => !!(a.pendingClaim || a.pendingConcept || a.pendingAds || a.deferredDate === now.date)
+  targets.sort((a, b) => Number(isPriority(b)) - Number(isPriority(a)))
+
+  const maxAccounts = Number(options.maxAccountsPerCron) > 0
+    ? Number(options.maxAccountsPerCron)
+    : MAX_ACCOUNTS_PER_CRON
+  const batch = targets.slice(0, maxAccounts)
+  const deferred = targets.slice(maxAccounts)
+
+  if (deferred.length) {
+    const deferredIds = new Set(deferred.map((a) => a.id))
+    await updateAccounts(env, (list) => {
+      for (const item of list) {
+        if (deferredIds.has(item.id)) item.deferredDate = now.date
+      }
+      return list
+    })
+  }
+
   let results = []
-  if (targets.length) {
-    results = await runBatch(env, targets.map((a) => a.id), 'cron', {
+  if (batch.length) {
+    results = await runBatch(env, batch.map((a) => a.id), 'cron', {
       concurrency: 3,
       totalBudgetMs: 10 * 60 * 1000,
       accountBudgetMs: CRON_BUDGET_MS,
@@ -780,5 +861,12 @@ export async function handleScheduled(env, options = {}) {
     await saveSettings(env, { lastRefreshDate: now.date })
   }
 
-  return { ok: true, time: `${now.date} ${now.time}`, matched: targets.length, results }
+  return {
+    ok: true,
+    time: `${now.date} ${now.time}`,
+    matched: targets.length,
+    dispatched: batch.length,
+    deferred: deferred.length,
+    results,
+  }
 }

@@ -12,6 +12,7 @@ import { APPID, CLIENTVER, LITE_APPID, LITE_CLIENTVER, UA_DEFAULT } from './conf
 import { signatureAndroidParams, signatureLiteParams, signatureRegisterParams, signatureWebParams } from './sign.js'
 
 const DEFAULT_BASE = 'https://gateway.kugou.com'
+const DEFAULT_TIMEOUT_MS = 10000
 
 /**
  * @typedef {Object} KugouResponse
@@ -113,7 +114,11 @@ export async function kugouRequest(options) {
   )
 
   const method = (options.method || 'GET').toUpperCase()
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : DEFAULT_TIMEOUT_MS
   const init = { method, headers: finalHeaders }
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    init.signal = AbortSignal.timeout(timeoutMs)
+  }
   if (method !== 'GET' && method !== 'HEAD' && data !== '') {
     init.body = data
     if (isObjectBody && !finalHeaders['Content-Type'] && !finalHeaders['content-type']) {
@@ -147,9 +152,13 @@ export async function kugouRequest(options) {
       headers: Object.fromEntries(response.headers.entries()),
     }
   } catch (error) {
+    const isTimeout = error && (error.name === 'TimeoutError' || error.name === 'AbortError')
+    const msg = isTimeout
+      ? `请求超时（${Math.max(1, Math.round(timeoutMs / 1000))}s）`
+      : String(error && error.message ? error.message : error)
     return {
       status: 502,
-      body: { status: 0, msg: String(error && error.message ? error.message : error) },
+      body: { status: 0, msg },
       setCookie: [],
       headers: {},
     }

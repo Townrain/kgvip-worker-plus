@@ -1006,6 +1006,7 @@ const APP_JS = String.raw`
       '<label class="row" style="gap:8px;cursor:pointer;"><input id="set-refresh" type="checkbox" style="width:auto;"' + (s.autoRefreshToken ? ' checked' : '') + '><span>每周日自动刷新 token</span></label>' +
       '<label class="row" style="gap:8px;cursor:pointer;margin-top:8px;"><input id="set-catchup" type="checkbox" style="width:auto;"' + (s.catchUp ? ' checked' : '') + '><span>错过签到时间后自动补签</span></label>' +
       '<label class="row" style="gap:8px;cursor:pointer;margin-top:8px;"><input id="set-device" type="checkbox" style="width:auto;"' + (s.enableDeviceRegister ? ' checked' : '') + '><span>执行前调用设备注册接口获取 dfid（更接近真实客户端，可能因风控失败）</span></label>' +
+      '<label class="row" style="gap:8px;cursor:pointer;margin-top:8px;"><input id="set-alert" type="checkbox" style="width:auto;"' + (s.enableAlertEmail !== false ? ' checked' : '') + '><span>异常邮件告警（仅在登录失效、连续失败或概念版 VIP 即将到期时发信，需配置发信通道与收码邮箱）</span></label>' +
       '<div class="row" style="margin-top:16px;"><button class="btn btn-primary" data-action="save-settings">保存设置</button></div>' +
       '<p class="muted" style="margin:14px 0 0;font-size:12px;">定时任务每 5 分钟检查一次：账号到达设定的签到时间（按每日随机漂移后的时间）且当天未执行过时，自动领取概念 VIP。' +
       (state.status && state.status.secretConfigured ? '' : ' 提示：未配置 SECRET_KEY，token 以明文保存在 KV 中。') + '</p>' +
@@ -1549,7 +1550,8 @@ const APP_JS = String.raw`
       timeDriftMinutes: Number((document.getElementById('set-drift') || {}).value),
       autoRefreshToken: !!(document.getElementById('set-refresh') || {}).checked,
       catchUp: !!(document.getElementById('set-catchup') || {}).checked,
-      enableDeviceRegister: !!(document.getElementById('set-device') || {}).checked
+      enableDeviceRegister: !!(document.getElementById('set-device') || {}).checked,
+      enableAlertEmail: !!(document.getElementById('set-alert') || {}).checked
     };
     withButtonLoading(node, function () {
       return api('/api/settings', { method: 'POST', body: body }).then(function (data) {

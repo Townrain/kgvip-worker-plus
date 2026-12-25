@@ -64,9 +64,14 @@ const ACCOUNT = {
 
 /** 构造可控的假接口 */
 function fakeApi(overrides = {}) {
-  const calls = { ad: 0, listen: 0, detail: 0, vip: 0, upgrade: 0, record: 0 }
+  const calls = { ad: 0, listen: 0, detail: 0, vip: 0, upgrade: 0, record: 0, refresh: 0 }
   return {
     calls,
+    async loginByToken() {
+      calls.refresh++
+      if (overrides.refresh) return overrides.refresh(calls.refresh)
+      return { ok: false, error: { message: 'token 已过期' } }
+    },
     async upgradeConceptVip() {
       calls.upgrade++
       if (overrides.upgrade) return overrides.upgrade(calls.upgrade)
@@ -527,6 +532,95 @@ console.log('\n11. 概念版 VIP 判定（以官方月记录 vip_type 为准）'
   const result = await performCheckin(env, ACCOUNT, SETTINGS, { budgetMs: 60000, api })
   check('能在多条记录中定位到今天的行', result.conceptState, 'already')
   check('不误取其它日期的 tvip 行', api.calls.upgrade, 0)
+}
+
+// ============ 12. Token 失效单次自动续期自救 ============
+
+console.log('\n12. Token 失效单次自动续期自救')
+{
+  const env = fakeEnv()
+  await store.saveSettings(env, { adRounds: 0, adIntervalSeconds: 0, enableAlertEmail: false })
+  await store.updateAccounts(env, (list) => {
+    list.push(store.newAccountRecord({ userid: '8100', token: 'old-token', source: 'qr' }))
+    return list
+  })
+  const id = (await store.getAccounts(env))[0].id
+  let detailCount = 0
+  const api = fakeApi({
+    detail: () => {
+      detailCount++
+      if (detailCount === 1) return { status: 0, error_code: 20018 }
+      return { status: 1, data: { nickname: '续期恢复用户' } }
+    },
+    refresh: () => ({
+      ok: true,
+      account: { token: 'fresh-token-xyz', t1: 'new-t1', vipType: 6, vipToken: 'vt' },
+    }),
+  })
+  const res = await runCheckinForAccount(env, id, { trigger: 'cron', budgetMs: 60000, api })
+  check('续期成功后签到完成', res.ok, true)
+  check('不再标记 tokenInvalid', !res.tokenInvalid, true)
+  check('仅调用一次 loginByToken', api.calls.refresh, 1)
+  check('步骤记录自动续期', res.steps.some((s) => s.name === '自动续期' && s.ok), true)
+  const saved = (await store.getAccounts(env))[0]
+  check('新 token 已持久化落库', saved.token, 'fresh-token-xyz')
+  check('状态更新为 success', saved.lastStatus, 'success')
+}
+{
+  // 续期也失败时只试一次并如实标为 token_invalid
+  const env = fakeEnv()
+  const api = fakeApi({
+    detail: () => ({ status: 0, error_code: 20018 }),
+    refresh: () => ({ ok: false, error: { message: '已彻底失效' } }),
+  })
+  const res = await performCheckin(env, ACCOUNT, SETTINGS, { budgetMs: 60000, api })
+  check('续期失败后仍标记 tokenInvalid', res.tokenInvalid, true)
+  check('续期仅尝试一次不循环', api.calls.refresh, 1)
+  check('不继续调用听歌接口', api.calls.listen, 0)
+}
+
+// ============ 13. Cron 单轮账号数上限与无损延后 ============
+
+console.log('\n13. Cron 单轮派发上限与延后队列')
+{
+  const env = fakeEnv()
+  await store.saveSettings(env, {
+    adRounds: 0,
+    adIntervalSeconds: 0,
+    timeDriftMinutes: 0,
+    catchUp: false,
+    autoRefreshToken: false,
+    enableAlertEmail: false,
+  })
+  await store.updateAccounts(env, (list) => {
+    for (let i = 1; i <= 5; i++) {
+      list.push(store.newAccountRecord({ userid: String(9000 + i), token: 'tok-' + i, name: '号' + i, signTime: '01:15', source: 'qr' }))
+    }
+    return list
+  })
+
+  const api = fakeApi()
+  // 第 1 轮（01:15）：5 个账号全部到点，但受单轮 3 账号上限约束，先跑 3 个、延后 2 个
+  const tick1 = await handleScheduled(env, {
+    now: { date: TODAY, time: '01:15', minutes: 75, weekday: 5 },
+    api,
+  })
+  check('第 1 轮匹配 5 个账号', tick1.matched, 5)
+  check('第 1 轮派发 3 个账号', tick1.dispatched, 3)
+  check('第 1 轮延后 2 个账号', tick1.deferred, 2)
+
+  // 第 2 轮（01:20）：已离开 01:15 的 ±5 窗口（diff=5）且 catchUp=false，延后的 2 个账号仍被无损接力
+  const tick2 = await handleScheduled(env, {
+    now: { date: TODAY, time: '01:20', minutes: 80, weekday: 5 },
+    api,
+  })
+  check('第 2 轮无损接力延后的 2 个账号', tick2.matched, 2)
+  check('第 2 轮派发 2 个账号', tick2.dispatched, 2)
+  check('第 2 轮无剩余延后', tick2.deferred, 0)
+
+  const after = await store.getAccounts(env)
+  check('5 个账号全部在当天完成', after.every((a) => a.lastRunDate === TODAY), true)
+  check('延后标记全部清空', after.every((a) => !a.deferredDate), true)
 }
 
 console.log(`\n${'='.repeat(48)}`)
