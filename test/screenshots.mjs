@@ -1,7 +1,7 @@
 /**
  * 功能截图生成器
  *
- * 用无头 Chrome 渲染各界面并输出 PNG，供 README 展示使用。
+ * 用无头 Chrome / Edge 渲染各界面并输出 PNG，供 README 展示使用。
  *
  *   node test/screenshots.mjs [输出目录]         # 默认 screenshots/
  *   CHROME_PATH=/path/to/chrome node test/screenshots.mjs [输出目录]
@@ -12,29 +12,51 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { buildPreview } from './preview.mjs'
 
-const CHROME = process.env.CHROME_PATH ||
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+function detectBrowser() {
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH
+  const candidates = process.platform === 'win32'
+    ? [
+        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+        'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+        'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+        'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+      ]
+    : process.platform === 'darwin'
+      ? [
+          '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+          '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+        ]
+      : [
+          '/usr/bin/google-chrome',
+          '/usr/bin/chromium',
+          '/usr/bin/chromium-browser',
+          '/usr/bin/microsoft-edge',
+        ]
+  return candidates.find((p) => existsSync(p)) || candidates[0]
+}
 
-const OUT_DIR = process.argv[2] || 'screenshots'
+const CHROME = detectBrowser()
+const OUT_DIR = resolve(process.argv[2] || 'screenshots')
 const SCALE = process.env.SHOT_SCALE || '2'
 
 /** 截图清单：文件名 -> 预览模式 / 视口尺寸 */
 const SHOTS = [
   { file: '01-login.png', mode: 'login', width: 1000, height: 700, title: '登录页' },
-  { file: '02-dashboard.png', mode: 'console', width: 1300, height: 1150, title: '账号列表（控制台首页）' },
+  { file: '02-dashboard.png', mode: 'console', width: 1300, height: 1180, title: '账号列表（控制台首页）' },
   { file: '03-qr-login.png', mode: 'qr', width: 1100, height: 820, title: '扫码登录' },
   { file: '04-sms-login.png', mode: 'sms', width: 1100, height: 880, title: '手机验证码登录' },
-  { file: '05-logs.png', mode: 'logs', width: 1180, height: 780, title: '运行日志' },
-  { file: '06-settings.png', mode: 'settings', width: 1180, height: 720, title: '全局设置' },
+  { file: '05-logs.png', mode: 'logs', width: 1180, height: 820, title: '运行日志' },
+  { file: '06-settings.png', mode: 'settings', width: 1180, height: 1020, title: '全局设置与登录安全' },
   { file: '07-404.png', mode: '404', width: 1000, height: 700, title: '自定义 404' },
 ]
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-/** 启动 Chrome 截图，等到文件落地后结束进程 */
+/** 启动无头浏览器截图，等到文件落地后结束进程 */
 async function capture(shot, index) {
   const htmlPath = join(tmpdir(), `kg-shot-${index}.html`)
   const pngPath = join(OUT_DIR, shot.file)
@@ -60,20 +82,31 @@ async function capture(shot, index) {
     `--window-size=${shot.width},${shot.height}`,
     '--virtual-time-budget=4000',
     `--screenshot=${pngPath}`,
-    `file://${htmlPath}`,
+    pathToFileURL(htmlPath).href,
   ]
 
-  const child = spawn(CHROME, args, { stdio: 'ignore', detached: true })
+  const detached = process.platform !== 'win32'
+  const child = spawn(CHROME, args, { stdio: 'ignore', detached })
+  let exited = false
+  child.once('exit', () => { exited = true })
 
   const deadline = Date.now() + 40000
   while (Date.now() < deadline) {
-    if (existsSync(pngPath) && statSync(pngPath).size > 1024) break
+    if (exited && existsSync(pngPath) && statSync(pngPath).size > 1024) break
+    if (existsSync(pngPath) && statSync(pngPath).size > 1024) {
+      await sleep(500)
+      break
+    }
     await sleep(250)
   }
-  await sleep(400)
 
-  try { process.kill(-child.pid, 'SIGKILL') } catch { /* 进程可能已退出 */ }
-  try { child.kill('SIGKILL') } catch { /* 同上 */ }
+  if (!exited) {
+    if (detached) {
+      try { process.kill(-child.pid, 'SIGKILL') } catch { /* 进程可能已退出 */ }
+    }
+    try { child.kill('SIGKILL') } catch { /* 同上 */ }
+    await sleep(300)
+  }
 
   rmSync(profile, { recursive: true, force: true })
   rmSync(htmlPath, { force: true })
@@ -84,12 +117,13 @@ async function capture(shot, index) {
 
 async function main() {
   if (!existsSync(CHROME)) {
-    console.error(`未找到 Chrome：${CHROME}`)
+    console.error(`未找到浏览器：${CHROME}`)
     console.error('可通过环境变量指定：CHROME_PATH=/path/to/chrome node test/screenshots.mjs')
     process.exit(1)
   }
 
   mkdirSync(OUT_DIR, { recursive: true })
+  console.log(`使用浏览器：${CHROME}`)
   console.log(`输出目录：${OUT_DIR}（缩放 ${SCALE}x）\n`)
 
   let total = 0

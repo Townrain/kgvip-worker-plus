@@ -2,6 +2,24 @@
 
 遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## v0.3.1
+
+Bug 修复 + 仓库工程化与文档修缮
+
+### 修复
+
+- **设置接口保存 `timeDriftMinutes`**：`POST /api/settings` 白名单漏掉了 `timeDriftMinutes`，导致面板里修改「签到时间每日随机漂移」后点保存不会生效。现已补入白名单，并补充 API 回归测试（`test/api.mjs`）
+- **同步运行时版本号**：`src/index.js` 中 `/api/status` 返回的 `version` 从 `0.2.1` 同步更新为与 `package.json` 一致，并纳入离线测试校验
+- **概念版待升级状态标记**：账号存在 `pendingConcept` 时在账号列表中展示 `待升级` 标签，与 `待重试` / `待续跑` 保持一致
+- **清理失效的 Dependabot 配置**：此前 `dependabot.yml` 写入 `updates: []` 属于无效配置，GitHub 仍会回退继续每周开版本更新 PR；现按官方推荐移除该文件以彻底停用版本更新 PR（漏洞告警由仓库安全设置单独控制）
+- **开发依赖安全更新**：升级 `wrangler`、`jsdom`、`node-forge`（合并 PR #8），消除 `npm audit` 中的高危告警（`ws`）
+
+### 文档与仓库修缮
+
+- **全面重构 `README.md`**：修正克隆地址仍指向上游仓库的问题，补齐 v0.3.x 核心特性（概念版/畅听版双版本、每日时间漂移、可选隐蔽入口）、完整面板登录/安全接口表、目录结构与测试清单，精简重复段落并采用折叠图集与分组 FAQ
+- **更新全部界面截图**：同步 `test/preview.mjs` 演示数据至双版本 VIP 与每日漂移形态，增强 `test/screenshots.mjs` 跨平台（Windows/macOS/Linux）自动查找 Chrome/Edge 能力，重新生成 `screenshots/` 全部 7 张展示图
+- **完善 GitHub 社区规范文件**：新增 Issue 模板（Bug 反馈 / 功能建议，含脱敏提醒）、PR 模板、`SECURITY.md`、`CONTRIBUTING.md`，补全 `package.json` 仓库元数据与 `.dev.vars.example` 的 `ACCESS_PREFIX` 说明
+
 ## v0.3.0
 
 概念版 VIP 完整链路 + 签到时间漂移（本分支的核心改动）

@@ -1,97 +1,108 @@
+<div align="center">
+
 # KGVIP Worker Plus
+
+**酷狗概念版 VIP 自动签到增强版 · Cloudflare Workers 多账号托管面板**
 
 [![CI](https://github.com/Townrain/kgvip-worker-plus/actions/workflows/ci.yml/badge.svg)](https://github.com/Townrain/kgvip-worker-plus/actions/workflows/ci.yml)
 [![Deploy](https://github.com/Townrain/kgvip-worker-plus/actions/workflows/deploy.yml/badge.svg)](https://github.com/Townrain/kgvip-worker-plus/actions/workflows/deploy.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+[![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflareworkers&logoColor=white)](https://workers.cloudflare.com/)
+[![Node.js >= 22.12](https://img.shields.io/badge/Node.js-%3E%3D22.12-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Zero Runtime Deps](https://img.shields.io/badge/Runtime%20Deps-0-2563eb)](#-%E6%9C%AC%E5%9C%B0%E5%BC%80%E5%8F%91)
 
-> 部署在 **Cloudflare Workers** 上的多账号自动签到服务：图形化控制台 · 扫码 / 手机验证码登录 ·
-> 酷狗接口的签名与加密（MD5、AES-CBC、RSA、设备指纹）全部用纯 JS 在 Worker 内实现，
-> 不依赖任何 Node 运行时与第三方 npm 运行时依赖。
+[项目血缘与增强](#-%E9%A1%B9%E7%9B%AE%E8%AF%B4%E6%98%8E%E4%B8%8E%E8%A1%80%E7%BC%98) ·
+[功能特性](#-%E5%8A%9F%E8%83%BD%E7%89%B9%E6%80%A7) ·
+[快速部署](#-%E5%BF%AB%E9%80%9F%E9%83%A8%E7%BD%B2) ·
+[界面预览](#-%E7%95%8C%E9%9D%A2%E9%A2%84%E8%A7%88) ·
+[控制台与调度](#-%E6%8E%A7%E5%88%B6%E5%8F%B0%E4%B8%8E%E8%B0%83%E5%BA%A6%E6%9C%BA%E5%88%B6) ·
+[接口一览](#-%E6%8E%A5%E5%8F%A3%E4%B8%80%E8%A7%88) ·
+[本地开发](#-%E6%9C%AC%E5%9C%B0%E5%BC%80%E5%8F%91) ·
+[CI/CD](#-cicdgithub-actions) ·
+[常见问题](#-%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98)
+
+</div>
+
+> 部署在 **Cloudflare Workers** 上的多账号自动签到服务：图形化控制台 · 扫码 / 手机验证码 / Cookie 登录 ·
+> 酷狗接口的签名与加密（MD5、AES-CBC、RSA、设备指纹）全部用纯 JS + WebCrypto 在 Worker 内实现，
+> **零第三方运行时依赖**。
 >
-> 相比上游，本分支**补齐了「概念版 VIP」这条完整链路**，并加入了签到时间每日随机漂移。
+> 相比上游，本分支补齐了**概念版 VIP（`svip`）完整领取与升级链路**、**双版本独立解析与展示**、
+> **签到时间每日随机漂移**以及**可选隐蔽入口（`ACCESS_PREFIX`）**。
 
 ![控制台首页](screenshots/02-dashboard.png)
 
-> ⚠️ 本项目仅供学习与技术研究使用，请勿用于商业用途。音乐平台不易，请支持正版。
+> [!WARNING]
+> 本项目仅供学习与技术研究使用，请勿用于商业用途。音乐平台不易，请支持正版。
 
 ---
 
 ## 📌 项目说明与血缘
 
-```
-luckyyy60/auto-kgvip  (MIT，原始项目)
+```text
+luckyyy60/auto-kgvip         (MIT，原始项目)
         ↓
-keyinyibeiwu/kgvip-worker  (重做登录与安全，v0.2.1)
+keyinyibeiwu/kgvip-worker    (重做后台登录与安全，v0.2.1)
         ↓
-本仓库 kgvip-worker-plus  (补齐概念版 VIP 链路 + 时间漂移，v0.3.0)
+Townrain/kgvip-worker-plus   (概念版 VIP 完整链路 + 时间漂移 + 隐蔽入口，v0.3.x)
 ```
 
-本仓库基于 [keyinyibeiwu/kgvip-worker](https://github.com/keyinyibeiwu/kgvip-worker)（MIT），
-后者是 [luckyyy60/auto-kgvip](https://github.com/luckyyy60/auto-kgvip)（MIT）的下游分支。
-**上游的登录与安全机制（TOTP / 邮箱验证码 / 管理口令 / 恢复码 / 会话 / 限流）全部原样保留。**
+本仓库基于 [keyinyibeiwu/kgvip-worker](https://github.com/keyinyibeiwu/kgvip-worker)（MIT），后者是 [luckyyy60/auto-kgvip](https://github.com/luckyyy60/auto-kgvip)（MIT）的下游分支。
+**上游的登录与安全机制（TOTP 验证器 / 邮箱验证码 / PBKDF2 口令 / 一次性恢复码 / 会话吊销 / IP 限流）全部原样保留。**
 
-### 本分支新增的主要内容
+### 本分支核心增强
 
-上游只知道「有一个 VIP」，**不知道酷狗把它分成两个独立产品**：
+上游只把酷狗 VIP 当作单一权益，而酷狗实际将其拆分为两个独立产品：
 
-| 产品 | product_type | 说明 |
-|---|---|---|
-| 概念版 VIP | `svip` | 概念版客户端的会员，权益更高 |
-| 畅听版 VIP | `tvip` | 普通畅听会员 |
+| 产品 | `product_type` | 说明 |
+| --- | --- | --- |
+| **概念版 VIP** | `svip` | 概念版客户端会员，权益更高 |
+| **畅听版 VIP** | `tvip` | 普通畅听会员 |
 
-上游代码用 `busi_vip[0]` 只取数组第一个，而接口实际同时返回两条 —— 取到哪个全凭顺序，
-于是**界面上永远看不出概念版有没有领到**。
+上游代码通过 `busi_vip[0]` 只取数组首项，但接口会同时返回两条记录——取到哪条完全取决于服务端顺序，导致界面无法确认概念版是否真正生效。本分支补齐并修复了整套链路：
 
-本分支补齐的能力：
+- **概念版 VIP 完整链路**：新增 `upgrade_vip_reward` 升级调用与 `pendingConcept` 待升级重试机制
+- **官方月记录权威判定**：以 `get_month_vip_record` 中**北京时间今日**记录的 `vip_type` 作为唯一依据（`svip` 直接认账、不重复调用升级；`tvip` 才发起升级；无记录不误判）
+- **双版本独立解析与展示**：`busi_vip` 按 `product_type` 分别解析 `svip` / `tvip`，控制台以 `概念版 YYYY-MM-DD` 与 `畅听版 YYYY-MM-DD` 独立标签展示
+- **签到时间每日随机漂移**：基于 `FNV-1a(账号 ID | 日期 | 基础时间)` 在设定时间上每天随机偏移 ±N 分钟（默认 30，可设 0 关闭）——**同一天内恒定**（不重复触发 Cron）、**跨天必变**、**多账号独立**、且**夹取不跨越午夜**
+- **可选隐蔽入口（`ACCESS_PREFIX`）**：配置后仅 `/<前缀>` 可进入面板并签发 `HttpOnly; Secure; SameSite=Strict` Cookie，裸域名与其余路径一律返回无关键词 404；**不配置则默认关闭**，兼容直接部署
+- **完备的离线测试**：离线测试 **481 项**（上游 380 项 + 本分支新增 101 项），覆盖加密签名、面板鉴权、KV 加密与迁移、调度漂移、签到编排、前端交互、隐蔽入口与 API 回归，全程不联网
 
-- **概念版领取链路**：`upgrade_vip_reward` 升级接口 + 判定逻辑
-- **月度记录查询**：用 `get_month_vip_record` 里今天那一行的 `vip_type` 作为**唯一权威判断依据**
-  （`svip` = 今天已是概念版；`tvip` = 只有畅听版，才需要升级）
-- **双版本解析修复**：`busi_vip` 按 `product_type` 分别取 svip / tvip，不再取 [0]
-- **双版本分别展示**：面板上 `概念版 2026-12-25` / `畅听版 2026-12-26` 两行独立显示
-- **签到时间每日随机漂移**：在设定时间基础上每天随机 ±N 分钟（默认 30），
-  同一天内恒定（不会让定时任务重复触发）、跨天必变、账号间互相独立、且**绝不跨越午夜**
-- **可选隐蔽入口**：配置 `ACCESS_PREFIX` 后只有访问 `/<前缀>` 才能进面板，其余路径一律 404
-- **测试**：离线测试 **466 项**（上游 380 项 + 本次新增 80 项），全部不联网
-
-> ⚠️ **重要提醒**：`/youth/*` 接口族必须用**标准 android 签名**（`encryptType: 'android'`），
-> 不是概念版客户端的 lite 签名。实测用 lite 签名打 `get_month_vip_record` 会稳定返回
-> `{"status":0,"error_code":51002}`。代码里保留了 lite 常量仅供将来接口变更时参考，业务路径不使用。
+> [!IMPORTANT]
+> `/youth/*` 接口族必须使用**标准 Android 签名**（`encryptType: 'android'`），不能使用概念版客户端的 `lite` 签名。
+> 实测用 `lite` 签名调用 `get_month_vip_record` 会稳定返回 `{"status":0,"error_code":51002}`。代码中的 `lite` 常量仅作接口变更参考，业务路径不启用。
 
 ---
 
 ## ✨ 功能特性
 
-| 功能 | 说明 |
-| --- | --- |
-| 🖥 图形化控制台 | 暗色调扁平化单页 Web UI，零 CDN 依赖，手机浏览器同样可用 |
-| 🚫 自定义 404 | 未知路径返回同风格的 404 卡片页（不再暴露默认错误文本），并附 robots.txt |
-| 👥 多账号托管 | 账号保存在 Cloudflare KV，可分别设置签到时间、启用/停用 |
-| 📱 手机验证码登录 | 页面内直接发送验证码并登录，自动加入托管 |
-| 📷 扫码登录 | 页面内展示酷狗官方二维码，手机 App 扫码即完成登录（推荐） |
-| 🍪 Cookie 导入 | 支持已有 `token` + `userid` 直接导入，导入时自动校验 |
-| 🏷 新老账号识别 | 按接口返回自动判定并标记「老账号（有广告领取活动）/ 新账号」，首页附说明 |
-| ⏳ 加载状态反馈 | 登录、发验证码、执行、续期、扫码等待等操作均有转圈动画 |
-| ⏰ 定时自动签到 | Cron 每 5 分钟检查一次，按账号设定时间自动领取 |
-| 🎁 完整领取流程 | 听歌领取 + 广告领取（默认 8 次）+ VIP 到期时间回写 |
-| 🔄 token 自动续期 | 每周日自动刷新一次 token，也支持手动续期 |
-| 🔐 登录与安全 | TOTP 验证器 / 邮箱验证码 / 管理口令 三种登录 + 一次性恢复码 + `SECRET_KEY` 加密 KV 中的 token |
-| 📜 运行日志 | 保留最近 100 条执行记录与分步明细，便于排查 |
-| 💰 额度友好 | 针对 KV 免费额度优化写操作：5 个账号约 55 次写/天（上限 1000） |
+| 类别 | 功能 | 说明 |
+| --- | --- | --- |
+| **核心签到** | 🎁 概念版 + 畅听版双版本 VIP | 听歌领取 + 官方月记录校验 + 概念版 VIP 自动升级 + 广告领取（默认 8 次）+ 双版本到期时间分别回写 |
+| **核心签到** | 🎲 每日时间随机漂移 | 设定时间 ±0~180 分钟每日确定性漂移，同日恒定、跨天必变、绝不跨午夜，面板直观显示「今日 HH:MM」 |
+| **核心签到** | ⏰ 定时调度与断点续跑 | Cron 每 5 分钟检查一次；受时间预算限制未领完的广告 / 未完成的升级自动标记 `待续跑` / `待升级` / `待重试` 续跑 |
+| **核心签到** | 🔄 Token 自动续期 | 每周日自动刷新一次 token（按日去重），亦支持单账号或全量手动续期 |
+| **账号管理** | 👥 多账号托管 | 账号存放在 Cloudflare KV，支持独立设置签到时间、启用/停用、自动识别 `老账号` / `新账号` |
+| **账号管理** | 📷 多方式登录接入 | 内置酷狗官方**扫码登录（推荐）**、**手机验证码登录**与 **Cookie 导入**（导入时自动校验 token） |
+| **控制台 UI** | 🖥 零依赖暗色单页控制台 | 单页扁平暗色 UI，零外部 CDN 依赖，桌面与手机浏览器均可用；带加载态、自定义 404 与 `robots.txt` |
+| **控制台 UI** | 📜 分步运行日志 | 保留最近 100 条执行记录（定时 / 手动 / 续期）与每一步酷狗原始错误码，便于排错 |
+| **安全防护** | 🔐 多通道登录与加密落盘 | TOTP 验证器 / 邮箱验证码 / PBKDF2 口令 / 一次性恢复码 + IP 失败锁定 + `SECRET_KEY` AES-GCM 加密 KV 敏感字段 |
+| **安全防护** | 🕶 可选隐蔽入口 | 配置 `ACCESS_PREFIX` 隐藏登录页与全部 API，采用常数时间比较防时序侧信道 |
+| **成本控制** | 💰 免费额度友好 | 针对 Cloudflare KV 写额度优化：5 个账号约 **55 次写/天**（免费上限 1,000 次/天） |
 
 ---
 
-## 🚀 部署步骤
+## 🚀 快速部署
 
 ### 0. 前置条件
 
 - 一个 Cloudflare 账号（免费版即可，无需绑卡）
-- 本机 Node.js **22+**（Wrangler 4 要求 `node >= 22`）
+- 本机 **Node.js 22.12+**（Wrangler 4 硬性要求）
 
 ```bash
-git clone https://github.com/keyinyibeiwu/kgvip-worker.git kg-qiandao-worker
-cd kg-qiandao-worker
-npm install
+git clone https://github.com/Townrain/kgvip-worker-plus.git
+cd kgvip-worker-plus
+npm ci --ignore-scripts
 ```
 
 ### 1. 创建 KV 命名空间
@@ -100,486 +111,405 @@ npm install
 npx wrangler kv namespace create KG_KV
 ```
 
-命令会输出一段配置，把其中的 `id` 复制到 `wrangler.toml`：
+将命令输出的 `id` 填入 `wrangler.toml`：
 
 ```toml
 [[kv_namespaces]]
 binding = "KG_KV"
-id = "这里替换成上一步输出的 id"
+id = "这里替换成上一步输出的 32 位 id"
 ```
 
-> `wrangler.toml` 中预置的是占位 id，**必须替换成你自己账号下的 id**，否则部署会报找不到命名空间。
-> 绑定名要保持 `KG_KV`（区分大小写），写错会提示未绑定。
+> [!CAUTION]
+> `wrangler.toml` 默认写入的是占位文本，**必须替换为你自己账号下的 KV ID**，绑定名保持 `KG_KV`（区分大小写）。
+> 若打算把修改推送到公开仓库，**切勿提交真实 KV ID**（请使用 GitHub Actions Secret 注入或本地私有配置文件 `wrangler.prod.toml`）。
 
-### 2. 配置管理口令与加密密钥
+### 2. 配置 Secrets
 
-控制台和全部接口都需要 `ADMIN_PASSWORD`，未配置时接口会直接返回 403：
+控制台与全部管理接口都需要 `ADMIN_PASSWORD`（未配置时接口会直接返回 `403`）：
+
+| Secret | 级别 | 说明 |
+| --- | --- | --- |
+| `ADMIN_PASSWORD` | **必填** | 初始管理口令（至少 8 位，首次登录使用） |
+| `SECRET_KEY` | **强烈建议** | 用于 AES-GCM 加密 KV 中的账号 `token` 与 TOTP 密钥（未配置则 `token` 以明文保存） |
+| `ACCESS_PREFIX` | 可选 | 隐蔽入口路径前缀（建议 ≥12 位随机字符）；配置后仅 `/<前缀>` 可进入面板，其余路径 404 |
+| `RESEND_API_KEY` | 可选 | 配置后启用邮箱验证码登录（[Resend](https://resend.com/) 免费档 100 封/天） |
+| `EMAIL_FROM` | 可选 | Resend 发件人（默认 `onboarding@resend.dev` 仅可发往注册 Resend 的本人邮箱） |
+| `EMAIL_TO` | 可选 | 默认收码邮箱（也可在登录后于面板「设置 → 登录与安全」中配置） |
 
 ```bash
-npx wrangler secret put ADMIN_PASSWORD  # 必须：管理口令（至少 8 位，首次登录用它）
-npx wrangler secret put SECRET_KEY      # 强烈建议：用于加密 KV 里的 token 与 TOTP 密钥（未配置时 token 以明文保存）
-npx wrangler secret put RESEND_API_KEY  # 可选：配置后才能用邮箱验证码登录（Resend，免费 100 封/天）
-# npx wrangler secret put EMAIL_FROM    # 可选：Resend 发件人（默认 onboarding@resend.dev 仅限发往注册 Resend 的本人邮箱）
-# npx wrangler secret put EMAIL_TO      # 可选：默认收码邮箱（也可在登录后于面板「设置」里填写）
-# npx wrangler secret put ACCESS_PREFIX # 可选：隐藏入口前缀，配置后只能通过 /<前缀> 访问面板
+npx wrangler secret put ADMIN_PASSWORD
+npx wrangler secret put SECRET_KEY
+# 以下按需配置：
+# npx wrangler secret put ACCESS_PREFIX
+# npx wrangler secret put RESEND_API_KEY
+# npx wrangler secret put EMAIL_FROM
+# npx wrangler secret put EMAIL_TO
 ```
 
-> **关于 `ACCESS_PREFIX`（可选）**：配置一串足够随机的字符（例如 12 位）后，
-> 裸域名及任何不带该前缀的路径都会返回一个不含任何关键词的 404 页，
-> 只有访问 `https://<你的域名>/<那串字符>` 才能进入面板。**不配置则此功能关闭**，
-> 根路径直接进入登录页，行为与上游一致。
+> [!TIP]
+> - `SECRET_KEY` 一旦设置请勿随意更改，否则已加密的 `token` 无法解密（需重新登录账号）。
+> - 建议仅用于**个人自建自用**（1~10 个账号最佳）：所有账号共享同一份设备指纹（`kg:device`），多人共用容易触发平台风控。
+> - 如需进一步加固，可在 Cloudflare 控制台为 `/api/auth/login/*` 增加免费 WAF Rate Limiting 规则，配合内置 IP 失败锁定形成双层防护。更多建议见 [SECURITY.md](./SECURITY.md)。
 
-> `SECRET_KEY` 一旦设置就不要再修改，否则已保存的 token 无法解密（此时页面会提示 token 失效，需要重新登录）。
-> 建议仅用于**个人自建自用**（1~10 个账号最佳），不要把同一个部署实例公开给陌生人共用——所有账号共享同一份设备指纹（`kg:device`），多人共用容易触发平台风控。
-> 如需进一步加固，可在 Cloudflare 控制台为 `/api/auth/login/*` 配置免费 WAF 限流规则（Rate Limiting），配合代码内建的 IP 失败锁定防止分布式爆破或刷发邮件。
-
-### 3. 部署
+### 3. 部署上线
 
 ```bash
 npx wrangler deploy
 ```
 
-部署成功后会输出形如 `https://kg-qiandao-worker.<你的子域>.workers.dev` 的地址，浏览器打开即可。
+部署完成后会输出形如 `https://kg-qiandao-worker.<你的子域>.workers.dev` 的地址；`wrangler.toml` 已声明定时触发器 `crons = ["*/5 * * * *"]`，部署后自动生效。
 
-定时触发器已经在 `wrangler.toml` 中声明，部署后自动生效：
+> `*.workers.dev` 在国内常被 DNS 污染，长期使用建议在 Cloudflare 后台绑定自定义域名（**Worker → 设置 → 域和路由 → 添加自定义域**）。
 
-```toml
-[triggers]
-crons = ["*/5 * * * *"]
-```
+### 4. 初始化使用
 
-> `workers.dev` 域名在国内常被 DNS 污染，打不开的话可以用代理访问，或在 Cloudflare 给 Worker 绑定
-> 自定义域名（**Worker → 设置 → 域和路由 → 添加自定义域**）。
-
-### 4. 开始使用
-
-1. 打开 Worker 地址，用上一步设置的 `ADMIN_PASSWORD` 进入控制台。
-2. 建议立刻进「设置 → 登录与安全」：绑定 TOTP 验证器、生成 10 组恢复码、按需填写收码邮箱。
-   之后登录页默认就是验证器验证码，口令入口折叠在「其他方式」里。
-3. 点击「添加账号」，任选一种方式：
-   - **扫码登录（推荐）**：点击「获取登录二维码」，用手机酷狗概念版 App 扫码并在手机上确认。
-   - **手机验证码**：输入手机号 → 获取验证码 → 填验证码 → 登录。
-   - **Cookie 导入**：填入已有的 `userid` 与 `token`。
-3. 在账号列表里调整每日签到时间（北京时间），到点后 Worker 会自动执行。
-4. 想立刻验证效果，点该账号的「执行」按钮，约 1~4 分钟后刷新查看结果。
+1. 打开 Worker 地址（若配置了 `ACCESS_PREFIX`，访问 `https://<你的域名>/<ACCESS_PREFIX>`），用 `ADMIN_PASSWORD` 登录控制台。
+2. 建议第一时间进入「**设置 → 登录与安全**」绑定 TOTP 验证器并离线保存 10 组恢复码；绑定后登录页默认展示 6 位验证码，口令入口自动折叠到「其他方式」。
+3. 点击「**+ 添加账号**」，选择接入方式：
+   - **扫码登录（推荐）**：点击「获取登录二维码」，使用手机**酷狗概念版 App** 扫码确认（不受单手机号多账号限制）。
+   - **手机验证码**：输入手机号 → 获取验证码 → 填写验证码登录。
+   - **Cookie 导入**：直接填写已有 `userid` 与 `token`。
+4. 按需调整各账号的每日签到时间（北京时间）与全局漂移幅度（修改时间后点击变绿的「确认」生效）。
+5. 点击账号行的「**执行**」即可立即验证；页面会实时显示「执行中」并每 2 秒轮询进度，完成后刷新结果与双版本 VIP 到期日。
 
 ---
 
 ## 📸 界面预览
 
-**登录页**
+> 控制台首页见文首大图；其余核心界面如下（全部使用演示数据生成，不含任何真实账号信息）：
 
-![登录页](screenshots/01-login.png)
-
-**账号列表（控制台首页）**
-
-![控制台首页](screenshots/02-dashboard.png)
-
-**扫码登录（推荐）** —— 用手机酷狗概念版 App 扫码确认，不受手机号绑定数量限制。
-
-![扫码登录](screenshots/03-qr-login.png)
-
-**手机验证码登录**
-
-![手机验证码登录](screenshots/04-sms-login.png)
-
-**运行日志** —— 每一步的成功与失败原因都记录下来，失败会带酷狗返回的原始错误信息。
-
-![运行日志](screenshots/05-logs.png)
-
-**全局设置**
-
-![全局设置](screenshots/06-settings.png)
-
-**自定义 404**
-
-![自定义 404](screenshots/07-404.png)
+| 登录页（支持 TOTP / 邮箱 / 恢复码 / 口令） | 全局设置与登录安全（含每日时间漂移） |
+| :---: | :---: |
+| ![登录页](screenshots/01-login.png) | ![全局设置与登录安全](screenshots/06-settings.png) |
+| **扫码登录（推荐）** | **手机验证码登录** |
+| ![扫码登录](screenshots/03-qr-login.png) | ![手机验证码登录](screenshots/04-sms-login.png) |
+| **运行日志（含概念版 VIP 分步明细）** | **自定义 404（兼作隐蔽入口默认响应）** |
+| ![运行日志](screenshots/05-logs.png) | ![自定义 404](screenshots/07-404.png) |
 
 ---
 
-## 🧭 控制台说明
+## 🧭 控制台与调度机制
 
-- **首页说明**：账号列表上方固定展示两块说明，避免反复踩坑：
-  - **新账号 / 老账号**：老账号拥有「看广告领 VIP」活动，除听歌外每天还能靠广告额外领取；新账号没有该活动（广告接口返回 `20028`），每天只能靠听歌领取。系统按接口实际返回自动判定，并在账号名旁标记 `老账号` / `新账号` / `类型未知`，无需手动设置。
-  - **一个手机号绑定多个账号无法登录**：酷狗官方限制（错误码 `34175`），这种情况请改用扫码登录。
-  - **酷狗概念版客户端**：桌面版推荐 [EchoMusic](https://github.com/hoowhoami/EchoMusic)，手机版推荐 2.4.5 版本。
-- **账号列表**：账号名 + 类型标记 + 登录来源、UID、**概念版 / 畅听版到期时间分别展示**、签到时间（含「今日实际执行时间」）、状态、最近执行结果、启用开关。
-  - `执行`：立即执行一次领取流程，**页面会等待并直接显示本次结果**（受时间预算约束，约 45 秒内返回）。
-    广告若未领完，账号会标记 `待续跑`，剩余次数由后续定时任务自动继续，无需人工干预。
-  - `日志`：展开该账号最近一次的分步执行明细。
-  - `续期`：手动刷新 token。
-  - `删除`：移除账号。
-- **运行日志**：最近 100 条执行记录（定时 / 手动 / 续期），含每一步的成功与失败原因。
-- **加载反馈**：登录校验、发送验证码、登录、执行、续期、清空日志、二维码获取与等待扫码等操作都会显示转圈动画。
-- **时间修改**：账号列表和全局设置里的签到时间都不会自动保存 —— 改动后「确认」按钮才会变成**绿色**可点，点击才提交（输入框内按回车等效）。
-- **登录页**：白色 K logo + 「酷狗概念版自动签到」，与 404 页同一套卡片视觉；点「退出」会清除本机口令并回到登录页。
-- **设置**：
+### 控制台要点
 
-  | 设置项 | 默认 | 说明 |
-  | --- | --- | --- |
-  | 新账号默认签到时间 | `01:15` | 北京时间，24 小时制；修改后点「确认」保存 |
-| 签到时间每日随机漂移 | `30` | ±分钟。每天随机偏移、同一天内恒定、绝不跨午夜；填 `0` 关闭 |
-  | 每日广告领取次数 | `8` | 对应酷狗「看广告领 VIP」上限，`0` 表示只做听歌领取 |
-  | 广告领取间隔 | `30` 秒 | 每次广告领取之间的等待时间，调小可加快执行 |
-  | 每周日自动刷新 token | 开 | 与参考项目行为一致 |
-  | 错过时间自动补签 | 关 | 开启后，当天错过签到时间的账号会在下次 Cron 时补跑（每天最多 3 次） |
-  | 执行前设备注册获取 dfid | 关 | 更接近真实客户端，但与参考项目默认行为不同，可能引入额外失败点 |
+- **首页三块提示面板**：固定说明「新账号 / 老账号」差异（`20028`）、「单手机号多账号无法验证码登录」（`34175`）以及「酷狗概念版客户端推荐」（桌面版推荐 [EchoMusic](https://github.com/hoowhoami/EchoMusic)，手机版推荐 2.4.5）。
+- **账号列表**：展示账号名 + `老账号` / `新账号` / `类型未知` + 待办标记（`待重试` / `待升级` / `待续跑`）+ 登录来源 + **概念版 / 畅听版独立到期标签** + 设定时间与「今日 HH:MM」实际执行时间。
+  - `执行`：乐观置为「执行中」并每 2 秒轮询状态；单次接口调用受时间预算约束（约 45 秒内返回），未领完的广告会自动标记 `待续跑` 由后续 Cron 接力完成。
+  - `日志`：展开查看该账号最近一次的分步明细与原始错误码。
+  - `续期` / `删除`：手动刷新单个账号 token 或移除托管。
+- **显式时间提交**：列表与设置页中的时间输入框修改后不会自动保存，「确认」按钮变为**绿色**可点后点击（或按回车）才提交。
 
-> 为什么一次执行不把 8 次广告全领完？因为 8 次 × 30 秒间隔 ≈ 3.5 分钟，远超 HTTP 请求与
-> `ctx.waitUntil` 的后台存活时限；强行一次跑完会被平台中断，账号就会永远停在「执行中」。
-> 现在单次执行有时限，领不完的部分由每 5 分钟一次的定时任务自动续跑，直到领满或返回「次数已用尽」。
+### 全局设置项
 
-### 定时任务怎么工作
+| 设置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| 新账号默认签到时间 | `01:15` | 北京时间，24 小时制；修改后点「确认」保存 |
+| 签到时间每日随机漂移 | `30` | ±分钟（范围 `0–180`）。同日恒定、跨天必变、不跨午夜；填 `0` 关闭 |
+| 每日广告领取次数 | `8` | 对应酷狗「看广告领 VIP」上限（范围 `0–20`）；`0` 表示仅听歌领取 |
+| 广告领取间隔 | `30` 秒 | 每次广告领取之间的等待时间（范围 `0–120`） |
+| 每周日自动刷新 token | 开启 | 北京时间周日自动续期一次（用 `lastRefreshDate` 去重） |
+| 错过时间自动补签 | 关闭 | 开启后，当天已过漂移后签到时间的账号会在后续 Cron 自动补跑 |
+| 执行前设备注册获取 dfid | 关闭 | 更贴近真实客户端，但默认与参考项目保持一致（`dfid = '-'`），减少额外风控失败点 |
 
-- Cron 每 5 分钟触发一次，判断「谁到了签到时间且当天还没执行过」，签到时间允许 ±5 分钟误差。
-- 单次执行有时间上限（定时 2 分钟 / 手动 45 秒），8 次广告会被拆成多次执行自动续跑。
-- 同一天最多自动重试 3 次，另有每天执行总次数上限兜底防止无休止重试。
-- 开启「错过签到时间后自动补签」后，过了签到时间的账号会在后续 Cron 补跑。
-- 每周日刷新 token 只执行一次（用 `lastRefreshDate` 去重），不会每个 Cron 周期重复刷新。
+### 定时调度与 KV 额度优化
+
+- **触发窗口**：Cron 每 5 分钟触发一次，命中「当前时间落在当日漂移后签到时间 ±5 分钟内且当天未完成」的账号，或带有 `pendingAds` / `pendingClaim` / `pendingConcept` 待办标记的账号。
+- **预算切分**：8 次广告 × 30 秒间隔约需 3.5 分钟，超过单次请求/后台存活时限；因此单次执行限定预算（Cron 2 分钟 / 手动 45 秒），未领完部分自动交由后续 Cron 续跑，彻底避免卡死在「执行中」。
+- **重试兜底**：同账号禁止并发（防 `30002 GET LOCK FIAL`），真实失败每天最多自动重试 3 次，总执行次数每天上限 20 次兜底。
+- **KV 写额度优化**（Cloudflare 免费档：读 10 万/天，写/删/列各 1,000/天）：
+
+| 场景 | 旧实现 | 当前实现 |
+| --- | --- | --- |
+| 单次完整签到（10+ 步骤） | ~14 次写 | **3~5 次写**（开始 + 节流中间进度 ≤2 次 + 终态 + 日志） |
+| 周日自动刷新 token | 每 5 分钟刷一次（~288 次写） | **当天仅刷 1 次** |
+| 设备指纹读取（含扫码轮询） | 可能每次读取均写回 | **仅缺必要字段时写 1 次** |
+
+> 按 5 个账号估算：日常写操作约 **55 次/天**（占免费额度 5.5%）、读操作约 **650 次/天**（0.65%），代码中无任何 `list` 调用；Cron 空转每次仅消耗 2 次读、0 次写。
 
 ---
 
 ## 🔌 接口一览
 
-除 `GET /api/status` 外，所有接口都需要携带登录凭据，支持两种方式：
-`Authorization: Bearer <token>` 或 `X-Admin-Token: <token>`。
+除公开接口外，其余 `/api/*` 均须在请求头携带凭据：`Authorization: Bearer <token>` 或 `X-Admin-Token: <token>`（管理口令或登录后签发的 48 位会话令牌）。出于安全考虑，**不支持** `?token=` 查询串鉴权。
 
-> 出于安全考虑**不再支持** `?token=` 查询串——它会进入访问日志与浏览器 Referer。
-> 凭据可以是管理口令，也可以是验证码登录后签发的 48 位会话令牌。
+### 页面与公开接口
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/` | 控制台页面 |
-| GET | `/robots.txt` | 禁止搜索引擎抓取 |
-| GET | `/favicon.ico` | 空响应（图标已内联在页面中） |
-| ANY | 其它路径 | 自定义 404 页面（HTTP 404） |
-| GET | `/api/status` | 服务状态 / 是否已鉴权（公开） |
-| GET | `/api/accounts` | 账号列表 |
-| POST | `/api/accounts` | 新增/更新账号（Cookie 导入，导入时校验 token） |
-| PATCH | `/api/accounts/:id` | 修改签到时间 / 启用状态 / 备注 |
-| DELETE | `/api/accounts/:id` | 删除账号 |
-| POST | `/api/accounts/:id/run` | 立即执行该账号 |
-| POST | `/api/accounts/:id/refresh-token` | 手动刷新 token |
-| POST | `/api/accounts/run-all` | 执行全部启用账号 |
-| POST | `/api/auth/sms/send` | 发送手机验证码 |
-| POST | `/api/auth/sms/login` | 手机验证码登录并加入托管 |
-| GET | `/api/auth/qr/create` | 获取登录二维码 |
-| GET | `/api/auth/qr/check?key=` | 轮询二维码状态（`4` = 登录成功） |
-| GET/POST | `/api/settings` | 读取 / 更新全局设置 |
-| GET/DELETE | `/api/logs` | 读取 / 清空日志 |
-| POST | `/api/refresh-tokens` | 刷新全部账号 token |
-| POST | `/api/run-scheduled` | 手动触发一次定时检查（调试用） |
+| `GET` | `/` | 控制台页面（配置 `ACCESS_PREFIX` 时需先访问 `/<前缀>`） |
+| `GET` | `/robots.txt` | 禁止搜索引擎抓取 |
+| `GET` | `/favicon.ico` | 空响应（204，图标已内联在页面中） |
+| `ANY` | 其它路径 | 自定义 404 页面（HTTP 404） |
+| `GET` | `/api/status` | 服务状态、版本、已启用登录方式与鉴权态（公开，未登录不泄露敏感信息） |
+
+### 面板登录与安全接口
+
+| 方法 | 路径 | 需鉴权 | 说明 |
+| --- | --- | :---: | --- |
+| `POST` | `/api/auth/login/password` | 否 | 管理口令登录，签发 30 天会话令牌 |
+| `POST` | `/api/auth/login/totp/verify` | 否 | TOTP 验证器 6 位码登录（防重放） |
+| `POST` | `/api/auth/login/email/send` | 否 | 发送 6 位邮箱登录验证码（含 IP + 全站限流） |
+| `POST` | `/api/auth/login/email/verify` | 否 | 校验邮箱验证码并登录 |
+| `POST` | `/api/auth/login/recovery/verify` | 否 | 一次性恢复码登录（用完即废） |
+| `DELETE` | `/api/auth/login/session` | 是 | 退出登录并作废当前会话令牌 |
+| `GET` | `/api/auth/totp/new` | 是 | 生成新的 TOTP 绑定密钥与 `otpauth://` URI |
+| `POST` | `/api/auth/totp/enable` | 是 | 提交 1 次正确验证码确认启用 TOTP |
+| `POST` | `/api/auth/totp/disable` | 是 | 解绑 TOTP（同时吊销其它旧会话并续签当前终端） |
+| `POST` | `/api/auth/password` | 是 | 自助修改管理口令（PBKDF2-SHA256，同步吊销其它旧会话） |
+| `GET` | `/api/auth/recovery` | 是 | 生成 10 组新的一次性恢复码（KV 仅存独立加盐哈希） |
+| `POST` | `/api/auth/email` | 是 | 设置收码邮箱 |
+
+### 托管账号、设置与任务接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/accounts` | 获取账号列表（脱敏，附带 `effectiveSignTime` 与双版本 VIP 信息） |
+| `POST` | `/api/accounts` | Cookie 导入新增/更新账号（导入时校验 token） |
+| `PATCH` | `/api/accounts/:id` | 修改签到时间 / 启用状态 / 备注名 |
+| `DELETE` | `/api/accounts/:id` | 删除托管账号 |
+| `POST` | `/api/accounts/:id/run` | 立即执行单个账号签到 |
+| `POST` | `/api/accounts/:id/refresh-token` | 手动刷新单个账号 token |
+| `POST` | `/api/accounts/run-all` | 批量执行全部启用账号 |
+| `POST` | `/api/auth/sms/send` | 发送酷狗手机登录短信验证码 |
+| `POST` | `/api/auth/sms/login` | 酷狗手机验证码登录并加入托管 |
+| `GET` | `/api/auth/qr/create` | 获取酷狗官方登录二维码 |
+| `GET` | `/api/auth/qr/check?key=` | 轮询扫码状态（`4` = 授权成功并自动入库） |
+| `GET` / `POST` | `/api/settings` | 读取 / 更新全局设置（含 `timeDriftMinutes`） |
+| `GET` / `DELETE` | `/api/logs` | 读取 / 清空最近 100 条运行日志 |
+| `POST` | `/api/refresh-tokens` | 批量刷新全部启用账号 token |
+| `POST` | `/api/run-scheduled` | 手动触发一次定时任务检查（调试用） |
 
 ---
 
 ## 🛠 本地开发
 
 ```bash
-cp .dev.vars.example .dev.vars   # 本地变量（已被 .gitignore 忽略）
-npm run dev                      # 默认 http://127.0.0.1:8787
+cp .dev.vars.example .dev.vars   # 本地开发环境变量（已在 .gitignore 中忽略）
+npm run dev                      # 启动本地 Worker（默认 http://127.0.0.1:8787）
 ```
 
-本地开发使用 miniflare 的本地 KV，数据位于 `.wrangler/state`，删除该目录即可清空全部账号。
+本地运行使用 Miniflare 模拟 KV，数据存放在 `.wrangler/state`，删除该目录即可清空本地数据。
 
-### 测试与预览
+### 测试、预览与截图
 
 ```bash
-npm test          # 加密/KV/调度/签到流程/前端渲染/面板登录（离线）
-npm run test:live # 联调酷狗线上接口（二维码获取、状态轮询等，需要联网）
-
-node test/preview.mjs          # 生成注入了演示数据的静态页面，浏览器直接打开看 UI
-open /tmp/kg-preview.html
-
-node test/screenshots.mjs      # 重新生成 screenshots/ 下的展示截图（需要本机 Chrome）
+npm test              # 全部离线测试（加密/登录安全/KV/调度漂移/签到/UI/隐蔽入口/API）
+npm run test:live     # 联调酷狗线上接口（二维码获取、轮询与错误格式，需联网）
+npm run preview       # 生成注入演示数据的静态预览页（输出至系统临时目录）
+npm run screenshots   # 调用本机 Chrome / Edge 重新生成 screenshots/*.png（支持 Win/macOS/Linux）
 ```
 
-- `test/run.mjs`：把本项目的纯 JS 加密实现与参考项目所用的 `crypto-js` / `node-forge` / `big-integer`
-  逐项比对，覆盖 MD5、AES-CBC（默认/显式 key、歌单模式）、RSA（原始模幂 + PKCS#1 v1.5）、
-  各类接口签名与设备 MID。
-- `test/store.mjs`：KV 数据层——token 加密落盘、更换 `SECRET_KEY` 不清空数据、账号去重、对外脱敏、设置边界、
-  历史下划线键名自动迁移、设备指纹不重复写回。
-- `test/schedule.mjs`：北京时间换算、±5 分钟窗口匹配、跨零点环绕、补签判定。
-- `test/checkin.mjs`：注入假接口跑完整签到流程——时间预算切分、`pendingAds` 续跑标记、
-  新老账号判定、token 失效、落库状态、定时任务自动续跑、中断状态自愈、
-  **并发锁竞争（30002 GET LOCK FAIL）的重试与同账号并发保护**，以及 **KV 写操作次数受控**。
-- `test/ui.mjs`：用 jsdom 真实加载控制台页面，验证暗色扁平化样式、加载动画、登录鉴权、
-  新老账号标记、说明面板、添加账号弹窗、日志/设置页签，以及**自定义 404 页面与 robots.txt**。
-- `test/preview.mjs`：生成带演示数据的静态预览页（无需启动 Worker、无需登录）。
-  支持三种模式：`console`（默认，控制台）、`login`（登录页）、`404`（错误页）：
+| 测试脚本 | 覆盖范围 |
+| --- | --- |
+| `test/run.mjs` | 纯 JS MD5、AES-CBC、RSA（原始模幂 + 纯 BigInt PKCS#1 v1.5 填充校验）、Android/Web 签名与 MID 交叉比对 |
+| `test/panel-auth.mjs` | PBKDF2 口令、会话吊销、TOTP（RFC 6238 测试向量 + 防重放 + 密钥迁移）、邮箱 OTP、恢复码、IP 限流 |
+| `test/store.mjs` | KV AES-GCM 加密落盘、换 key 不丢密文、去重脱敏、设置边界、`kg_*` 历史键自动迁移、写次数控制 |
+| `test/schedule.mjs` | 北京时间换算、±5 分钟窗口匹配、跨零点环绕、365 天漂移分布与夹取不跨午夜回归 |
+| `test/checkin.mjs` | 概念版月记录判定（`svip`/`tvip`/`297000`/`297002`/`51002`）、预算切分续跑、新老账号、并发锁 `30002`、周日续期去重 |
+| `test/ui.mjs` | jsdom 真实加载单页控制台：登录通道记忆、双版本 VIP 标签、今日漂移时间、待办标记、弹窗与设置交互、404 与 `robots.txt` |
+| `test/access-prefix.mjs` | `ACCESS_PREFIX` 未配置降级、裸域名 404、正确前缀签发 Cookie、常数时间防近似前缀枚举 |
+| `test/api.mjs` | `/api/status` 与 `package.json` 版本一致性、`POST /api/settings` 持久化 `timeDriftMinutes`、`/api/accounts` 漂移字段 |
 
-  ```bash
-  node test/preview.mjs /tmp/kg-login.html login
-  node test/preview.mjs /tmp/kg-404.html 404
-  ```
+静态预览支持 7 种模式（`console` | `login` | `404` | `qr` | `sms` | `settings` | `logs`）：
+
+```bash
+node test/preview.mjs ./preview-console.html console
+node test/preview.mjs ./preview-login.html login
+node test/preview.mjs ./preview-404.html 404
+```
 
 ### 目录结构
 
-```
-src/
-├── index.js            Worker 入口：路由 + 鉴权 + 定时任务
-├── tasks.js            签到编排、批量执行、定时匹配、token 续期
-├── store.js            KV 读写（账号/设备/设置/日志）与字段加解密
-├── api/
-│   ├── auth.js         验证码、手机登录、扫码登录、token 续期、设备注册
-│   └── checkin.js      用户信息、听歌领取、广告领取、VIP 详情
-├── lib/
-│   ├── md5.js          纯 JS MD5
-│   ├── aes-core.js     纯 JS AES + CBC + PKCS7
-│   ├── aes.js          酷狗风格的 AES 封装
-│   ├── rsa.js          RSA 原始模幂 + PKCS#1 v1.5
-│   ├── sign.js         全部接口签名算法
-│   ├── device.js       设备指纹
-│   ├── request.js      请求组装（默认参数、签名、响应解析）
-│   ├── secure.js       KV 敏感字段 AES-GCM 加密
-│   └── bytes.js        编码工具
-└── web/ui.js           图形化控制台页面
-
-wrangler.toml           Worker 名称、KV 绑定、Cron 触发器
-test/                   测试、预览页与截图工具
+```text
+.
+├── .github/
+│   ├── ISSUE_TEMPLATE/         Bug 反馈 / 功能建议表单模板
+│   ├── PULL_REQUEST_TEMPLATE.md
+│   └── workflows/
+│       ├── ci.yml              CI：双版本 Node 测试 + 构建体积校验 + 密钥扫描
+│       └── deploy.yml          手动部署：CI 结论校验 + 隐蔽入口守卫 + 探活
+├── src/
+│   ├── index.js                Worker 入口：隐蔽前缀路由、安全响应头、API 与 Cron
+│   ├── tasks.js                签到编排（含概念版判定）、每日漂移调度、续跑与续期
+│   ├── store.js                KV 读写（账号/设备/设置/日志）、字段加解密与历史键迁移
+│   ├── api/
+│   │   ├── auth.js             短信验证码、扫码登录、token 续期、设备注册
+│   │   └── checkin.js          用户信息、听歌领取、月度 VIP 记录、概念版升级、广告领取、双版本 VIP 查询
+│   ├── lib/
+│   │   ├── config.js           酷狗接口常量与签名盐值
+│   │   ├── md5.js              纯 JS MD5
+│   │   ├── aes-core.js         纯 JS AES + CBC + PKCS7
+│   │   ├── aes.js              酷狗风格 AES 封装
+│   │   ├── rsa.js              RSA 原始模幂 + PKCS#1 v1.5
+│   │   ├── sign.js             全部酷狗接口签名算法
+│   │   ├── device.js           设备指纹与 Cookie 组装
+│   │   ├── random.js           CSPRNG 随机数与 GUID 工具
+│   │   ├── bytes.js            UTF-8 / Hex / Base64 编码工具
+│   │   ├── request.js          酷狗 HTTP 请求组装与响应解析
+│   │   ├── secure.js           KV 敏感字段 WebCrypto AES-GCM 加密
+│   │   └── panel-auth.js       面板登录（TOTP / 邮箱 OTP / PBKDF2 / 恢复码 / 会话 / 限流）
+│   └── web/ui.js               零依赖图形化控制台、登录页与自定义 404
+├── test/                       离线单元测试、线上联调、静态预览与截图生成脚本
+├── screenshots/                README 展示用界面截图（演示数据）
+├── wrangler.toml               Worker 名称、KV 绑定占位与 Cron 触发器
+├── .dev.vars.example           本地开发环境变量示例
+├── CHANGELOG.md                语义化版本更新记录
+├── CONTRIBUTING.md             开发与贡献指南
+└── SECURITY.md                 安全披露策略与自托管加固建议
 ```
 
 ---
 
 ## 🔄 CI/CD（GitHub Actions）
 
-本仓库自带两条 workflow，**fork 或 clone 后无需改代码即可用**。
+本仓库内置两条工作流，Fork 或 Clone 后无需修改代码即可复用：
 
-### 工作流一览
+| 工作流 | 触发方式 | 职责 |
+| --- | --- | --- |
+| [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) | Push `main` / PR / 手动 | 并行执行 **Test（Node 22 & 24）**、**Build check（wrangler dry-run + 体积预算）**、**Security scan（密钥扫描 + 依赖审计）** |
+| [`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml) | **仅手动触发**（`workflow_dispatch`） | 校验目标 Commit 的 CI 已全绿 → 检查隐蔽入口守卫 → 注入 KV ID → `wrangler deploy` → 自动探活 |
 
-| 文件 | 触发时机 | 做什么 |
-|---|---|---|
-| `.github/workflows/ci.yml` | push 到 main / PR / 手动 | 三个并行任务：**测试**（Node 22+24 双版本矩阵）、**构建校验**（wrangler dry-run + 体积预算）、**安全扫描**（密钥泄漏 + 依赖审计） |
-| `.github/workflows/deploy.yml` | **仅手动**（Actions 页面点 Run workflow） | 校验该 commit 的 CI 已通过 → 注入 KV id → `wrangler deploy` → 探活 → 失败时输出回滚提示 |
+### CI 四道硬性门槛
 
-### CI 的四个硬性门槛
-
-1. **全部 466 项离线测试通过**（Node 22 与 24 各跑一遍）
-2. **测试数量与 README 一致** —— 防止有人删测试却不更新文档
-3. **wrangler 能成功打包**，且产物 **< 500 KB**（防止误引入大依赖）
-4. **无密钥泄漏** —— 扫描 CF Token / GitHub Token / Resend Key / 真实 KV id / 个人域名
+1. **双版本测试通过**：Node 22 与 Node 24 下全部离线测试 100% 通过
+2. **文档测试数同步**：自动核对 `npm test` 实际通过项数与本 README 声明完全一致
+3. **产物构建与体积预算**：`wrangler deploy --dry-run` 成功且未压缩 JS 产物 `< 500 KB`
+4. **防密钥泄漏扫描**：拦截 Cloudflare Token、GitHub Token、Resend Key、真实 32 位 KV ID 与个人域名硬编码，并执行 `npm audit --audit-level=high`
 
 ### 启用手动部署（3 步）
 
-**第 1 步：创建 Cloudflare API Token**
+1. **创建最小权限 Cloudflare API Token**（<https://dash.cloudflare.com/profile/api-tokens> → Create Custom Token）：
+   - `Account → Workers Scripts → Edit`
+   - `Account → Workers KV Storage → Edit`
+2. **在仓库 `Settings → Secrets and variables → Actions` 配置 Secrets**：
 
-打开 <https://dash.cloudflare.com/profile/api-tokens> → Create Token → 自定义模板，权限设为：
+| Secret 名 | 必填 | 说明 |
+| --- | :---: | --- |
+| `CLOUDFLARE_API_TOKEN` | ✅ | 第 1 步生成的最小权限 API Token |
+| `CLOUDFLARE_ACCOUNT_ID` | ✅ | Cloudflare 控制台右侧栏显示的 Account ID |
+| `KG_KV_NAMESPACE_ID` | ✅ | `KG_KV` 命名空间的 32 位小写十六进制 ID |
+| `ACCESS_PREFIX` | 可选 | 若线上实例已开启隐蔽入口则必须配置，供部署前守卫校验 |
 
-| 范围 | 权限 |
-|---|---|
-| Account → Workers Scripts | Edit |
-| Account → Workers KV Storage | Edit |
+3. **手动发布**：进入 `Actions → Deploy → Run workflow` 选择 `main` 分支执行。
 
-> 不要用 "Edit Cloudflare Workers" 模板的完整权限，上面两项就够。
+> [!NOTE]
+> **为什么采用手动部署 + CI 门禁？**
+> 改文档或修注释不应自动触发生产发布；但手动不等于跳过测试——`deploy.yml` 会先调用 GitHub API 查验当前 Commit 的 CI 结论，只有 `completed|success` 才允许上线。
+> 同时部署前会查询线上是否已配置 `ACCESS_PREFIX`：若线上已启用隐蔽入口但本次缺少该 Secret，工作流会直接拒绝部署，防止误把面板静默暴露到公网。部署完成后自动探活 `/api/status`（`200` / `401` / 隐蔽模式 `404` 均视为健康），失败时输出 Cloudflare 控制台回滚路径。
 
-**第 2 步：在仓库里配置 4 个 Secrets**
+### 分支保护与依赖策略
 
-`Settings → Secrets and variables → Actions → New repository secret`：
-
-| Secret 名 | 必填 | 值 |
-|---|---|---|
-| `CLOUDFLARE_API_TOKEN` | ✅ | 第 1 步生成的 token |
-| `CLOUDFLARE_ACCOUNT_ID` | ✅ | Cloudflare 控制台右侧栏的 Account ID |
-| `KG_KV_NAMESPACE_ID` | ✅ | 你的 KV 命名空间 id（`npx wrangler kv namespace create KG_KV` 的输出） |
-| `ACCESS_PREFIX` | 可选 | 用了隐蔽入口才需要填；见下面的「部署前的安全检查」 |
-
-**第 3 步：手动触发部署**
-
-`Actions` → 左侧选 `Deploy` → 右侧 `Run workflow` → 选择分支 `main` → 运行。
-
-> **为什么不做成 push 自动部署？**
-> 改个 README、修个 typo 也会触发一次生产发布，没有必要。手动触发把「什么时候上线」的决定权留给你。
-> 但**手动 ≠ 跳过测试**：workflow 会先查这个 commit 的 CI 结论，必须是 `completed|success` 才继续，
-> 否则直接拒绝（CI 还在跑 / 失败 / 根本没跑过，都会被拦下）。
-
-### 部署后的行为
-
-- 自动做一次**探活**：请求 `/api/status`，接受 `200`（正常）、`404`（配了 `ACCESS_PREFIX` 时裸域名就该 404）、`401`（鉴权生效）三种健康状态
-- 部署摘要里会写出**部署地址与对应 commit**
-- 失败时输出 Cloudflare 控制台的回滚路径
-
-### 部署前的安全检查
-
-deploy workflow 里有一道守卫，专门防「隐蔽入口被静默关闭」：
-
-代码逻辑是「没配置 `ACCESS_PREFIX` 就关闭隐蔽入口」——这对别人 clone 下来直接用是合理的，
-但对**已经启用了防护**的实例，如果这个 secret 意外丢失，下一次部署就会让面板重新暴露到公网，
-而且是静默发生的，你不会察觉。
-
-所以部署前会先查一次线上是否已有该 secret：
-
-| 线上已有 | 本次配置 | 结果 |
-|---|---|---|
-| ✅ | ✅ | 正常部署 |
-| ✅ | ❌ | **拒绝部署**，提示先补 secret |
-| ❌ | — | 允许（本来就没开这层防护） |
-
-### 手动部署也有测试门槛
-
-虽然是手动触发，但部署前会调用 GitHub API 查该 commit 的 CI 结论：
-
-| CI 状态 | 结果 |
-|---|---|
-| `completed` + `success` | ✅ 继续部署 |
-| `completed` + `failure` / `cancelled` | ❌ 拒绝，提示 CI 未通过 |
-| `in_progress` / `queued` | ❌ 拒绝，提示等 CI 跑完 |
-| 查不到该 commit 的 CI 记录 | ❌ 拒绝，提示先等 CI |
-
-这样即使你刚 push 完就手快点了部署，也不会把未测试的代码推上去。
-
-### 分支保护
-
-`main` 已开启分支保护，防止误操作毁掉主干：
-
-| 规则 | 状态 | 作用 |
-|---|---|---|
-| 禁止强推 | ✅ | 防止 `git push --force` 覆盖历史 |
-| 禁止删除 | ✅ | 防止误删 `main` |
-| 必需状态检查 | ✅ | PR 合并前 4 项 CI 必须全绿 |
-| 不强制走 PR | — | 仍可直接 push 到 `main`（不打断个人开发节奏） |
-| 不锁定管理员 | — | owner 遇到特殊情况仍可干预，不会把自己永久锁死 |
-
-必需检查精确匹配这 4 个 job 名称：
-
-```
-Test (Node 22)
-Test (Node 24)
-Build check (wrangler dry-run)
-Security scan
-```
-
-实测验证：
-
-```
-强推改写历史  → remote: error: GH006: Cannot force-push to this branch   ✓ 拒绝
-删除 main     → remote: refusing to delete the current branch            ✓ 拒绝
-PR 合并（CI 未跑完）→ mergeStateStatus: BLOCKED                          ✓ 阻塞
-PR 合并（CI 全绿）  → mergeStateStatus: CLEAN                            ✓ 放行
-```
-
-> 想改成「必须走 PR」的严格模式，在 `Settings → Branches` 里勾上
-> `Require a pull request before merging` 即可。
-
-### 本地复现 CI
-
-```bash
-npm ci --ignore-scripts          # CI 用的是 ci 而不是 install（严格按 lockfile）
-npm test                         # 466 项
-npx wrangler deploy --dry-run    # 构建校验
-```
-
-### 依赖更新
-
-`.github/dependabot.yml` 已配置：npm 依赖每周一检查、GitHub Actions 每月检查。
-开发依赖的 minor/patch 会合并成一个 PR，减少噪音。
+- **分支保护（`main`）**：已禁止强推与删除，PR 合并前要求 `Test (Node 22)`、`Test (Node 24)`、`Build check (wrangler dry-run)`、`Security scan` 四项全部通过；未强制必须走 PR，保留个人开发节奏。
+- **依赖更新策略**：因 Worker 运行产物**零外部依赖**（`devDependencies` 仅用于开发与测试），已移除 `.github/dependabot.yml` 停用每周版本更新 PR 噪音；需要升级时手动运行 `npm outdated` 评估更新。建议在仓库 `Settings → Code security` 保持开启 **Dependabot security updates** 与 **Secret scanning**，仅在出现真正安全漏洞时接收修复。
 
 ---
 
 ## ❓ 常见问题
 
-**Q：在面板里修改过管理口令，忘记后重新 `wrangler secret put ADMIN_PASSWORD` 为什么还是登不上？**
-在面板里自助改口令后，新口令的哈希会保存在 KV 的 `kg:panel:password` 键中且优先级高于环境变量。
-若忘记了改后的口令，需要先在 Cloudflare KV 控制台（或执行 `npx wrangler kv key delete --namespace-id <你的 KV id> kg:panel:password --remote`）删除该键，才会回退使用环境变量里的 `ADMIN_PASSWORD`。
+### 登录与账号
 
-**Q：手机验证码登录提示「该手机号绑定了多个账号」？**
-酷狗官方限制（错误码 `34175`），一个手机号绑定多个账号时无法用验证码登录，请改用**扫码登录**。
+<details>
+<summary><b>在面板里改过管理口令，忘记后重新 <code>wrangler secret put ADMIN_PASSWORD</code> 还是登不上？</b></summary>
 
-**Q：扫码后一直显示「等待扫码」？**
-二维码有效期只有几分钟，超时后页面会提示「二维码已过期」，点「刷新二维码」重新获取即可；
-另外必须用手机酷狗概念版 App 扫码，并在手机上点击确认。
+面板内自助修改口令后，新口令的 PBKDF2 哈希会保存在 KV 的 `kg:panel:password` 键中，且优先级高于环境变量。若忘记了修改后的口令，需先删除该 KV 键，才会回退使用环境变量中的 `ADMIN_PASSWORD`：
 
-**Q：账号显示「登录失效」？**
-token 过期或被顶号。重新扫码/验证码登录即可（同一账号会自动覆盖更新，不会重复添加）。
+```bash
+npx wrangler kv key delete --namespace-id <你的 KV id> kg:panel:password --remote
+```
 
-**Q：`wrangler` 报 `auth token has expired and could not be refreshed`？**
-OAuth 凭证过期，非交互环境无法自行刷新。在**交互式终端**重新执行 `npx wrangler login` 即可。
+</details>
 
-**Q：定时任务没有执行？**
-1. 确认账号处于「启用」状态；
-2. 签到时间使用**北京时间**，Cron 每 5 分钟匹配一次，允许 ±5 分钟误差；
-3. 当天已执行过（包含手动执行）的账号不会重复执行；
-4. 可在「运行日志」查看是否有对应记录，或调用 `POST /api/run-scheduled` 手动触发排查；
-5. 想更宽松可在设置里开启「错过签到时间后自动补签」。
+<details>
+<summary><b>手机验证码登录提示「该手机号绑定了多个账号」（错误码 <code>34175</code>）？</b></summary>
 
-**Q：广告领取显示「今日次数已用尽」？**
-属于正常情况，说明当天 VIP 已领满。
+这是酷狗官方限制，单个手机号绑定多个账号时不允许短信验证码登录。请在「添加账号」弹窗中改用 **扫码登录**（手机酷狗概念版 App 扫码确认即可）。
 
-**Q：广告领取显示「该账号无广告领取活动（新账号）」，是出错了吗？**
-不是。这是**账号本身的差异**：酷狗的这个「看广告领 VIP」活动只对老账号开放，新账号调用广告接口会返回
-`20028`。系统把它识别为账号属性而非执行失败，并自动把该账号标记为 `新账号`（账号名旁可见）。这类账号
-每天只能靠听歌领取，属于平台规则，无法绕过。
-对照：老账号调用同一接口会返回 `30002`（今日次数已用尽）或直接领取成功，两种都会被标记为 `老账号`。
+</details>
 
-**Q：能不能把新账号「升级」成老账号？**
-这由酷狗的活动资格决定，本项目无法也不应绕过。可以在酷狗 App 的「活动中心 → 天天签到领 VIP」确认该账号
-是否有此活动入口。
+<details>
+<summary><b>扫码后一直显示「等待扫码」或账号显示「登录失效」？</b></summary>
 
-**Q：点了「执行」，状态显示「待续跑」是什么意思？**
-说明本次时间预算内没能把广告次数全部领完，剩余次数会在下一次定时任务（每 5 分钟）自动继续，
-不需要你再点一次。这是为了避免长时间执行被平台中断导致状态卡死，属于正常行为。
+- 二维码有效期仅数分钟，过期后点击「刷新二维码」重新获取；需使用手机**酷狗概念版 App** 扫码并在手机端点击确认。
+- 账号显示「登录失效」表示 token 已过期或被顶号，重新扫码 / 验证码登录即可覆盖更新，不会产生重复账号。
 
-**Q：听歌领取失败，提示 `error_code=30002 GET LOCK FIAL` 是什么意思？**
-这是酷狗的**并发锁竞争**错误（`FIAL` 是酷狗原文拼写错误，实为 `FAIL`）：服务端没能拿到该账号的操作锁，
-说明**同一个账号在同一时刻被发起了多次领取请求**。常见原因：
+</details>
 
-- 手动点了「执行」，同时定时任务也在跑这个账号；
-- 在手机 App 上和其他设备同时领取；
-- 上一次执行还没结束就又点了一次。
+<details>
+<summary><b>广告领取显示「该账号无广告领取活动（新账号）」（<code>20028</code>），是出错了吗？能升级成老账号吗？</b></summary>
 
-本项目已做三层处理：① 同一账号禁止并发执行（正在执行时会直接跳过并提示）；② 听歌遇到锁竞争会
-等待 3 秒自动重试一次；③ 仍然失败则标记 `待重试`，由定时任务在当天继续重试（最多 3 次）。
-**遇到这个提示不需要手动做什么**，稍等几分钟会自动恢复。
+不是错误。酷狗的「看广告领 VIP」活动仅对部分老账号开放，新账号调用该接口会返回 `20028`，每天仅能通过听歌 + 概念版升级领取。系统会将其识别为账号属性而非失败，并自动标注 `新账号`（老账号会标注 `老账号`）。该资格由酷狗平台决定，本项目无法也不应绕过。
 
-> 注意：`30002` 是通用错误码，含义随接口不同——在**广告**接口上表示「今日次数已用尽」（正常终态），
-> 在**听歌**接口上表示「获取锁失败」（临时错误）。本项目按错误文案区分处理，不会把锁冲突误判成领满。
+</details>
 
-**Q：账号一直显示「执行中」不动？**
-正常执行最多持续约 2 分钟（定时任务）或 45 秒（手动执行）。若超过 3 分钟仍显示「执行中」，
-说明上一次执行被平台中断，界面会自动把它纠正为「失败」并提示，随后定时任务会重新执行，无需手动处理。
+### 定时执行与续跑
 
-**Q：为什么默认关闭「设备注册获取 dfid」？**
-参考项目签到流程中 dfid 取值为 `-` 且工作正常，因此默认保持一致，减少一个可能失败的风控环节。
+<details>
+<summary><b>定时任务没有执行怎么办？</b></summary>
 
-**Q：免费版 Worker 够用吗？**
-够用。Cron 触发器免费版可用，KV 免费额度对个人多账号场景绰绰有余。
+1. 确认账号已勾选「启用」；
+2. 签到时间为**北京时间**，Cron 每 5 分钟检查一次，匹配「当日漂移后签到时间 ±5 分钟」窗口；
+3. 当天已完成（含手动执行）的账号不会重复执行；
+4. 查看「运行日志」或调用 `POST /api/run-scheduled` 排查；
+5. 若希望更宽松，可在「设置」中开启「错过签到时间后自动补签」。
 
-KV 免费额度是**读 10 万/天、写/删/列出各 1000/天**。本项目对「写」做了专门优化：
+</details>
 
-| 场景 | 旧实现 | 现在 |
-| --- | --- | --- |
-| 一次完整签到（11 个步骤） | 约 14 次写 | **3~5 次写**（running + 结果 + 日志，中间进度最多 2 次） |
-| 周日自动刷新 token | 一整天每 5 分钟刷一次（约 288 次写） | **当天只刷 1 次** |
-| 设备指纹读取（含二维码轮询） | 可能每次读都写回 | 只在缺字段时写一次 |
+<details>
+<summary><b>点了「执行」后出现「待续跑 / 待升级 / 待重试」，或者状态一直停在「执行中」？</b></summary>
 
-按 5 个账号估算：日常写操作约 **55 次/天**（占 5.5%）、读操作约 **650 次/天**（占 0.65%），
-远低于上限；代码里也没有任何 `list` 调用。
+- **待续跑 / 待升级 / 待重试**：受单次执行时间预算限制（手动 45 秒 / Cron 2 分钟），8 次广告不会强行在一次请求内跑完；剩余次数或未完成的升级会在后续每 5 分钟的定时任务中自动续跑，无需手动干预。
+- **长时间停在「执行中」**：若超过 3 分钟仍为 `running`，说明上次执行被平台中断，界面会自动纠正为失败态并由定时任务重试。
 
-> 注意：**Cloudflare 控制台和 wrangler 的操作同样计入额度**，KV 页面每次刷新/搜索都会产生 list 请求。
-> 另外 Cron 每次空转只消耗 2 次读，不会产生写。
+</details>
 
-**Q：迁移/导入原有 KV 数据后，账号列表却是空的？**
-先确认键名。正式键名是 `kg:accounts`（**冒号**），早期版本和「按导出文件名导入」的场景会写成
-`kg_accounts`（下划线），两者不通用。检查命令：
+<details>
+<summary><b>听歌领取失败并提示 <code>error_code=30002 GET LOCK FIAL</code> 是什么意思？</b></summary>
+
+这是酷狗服务端的**并发锁竞争**（`FIAL` 为酷狗原文拼写错误，即 `FAIL`），通常发生在手动点击「执行」与定时任务撞车，或手机 App 同时领取时。
+
+本项目已做三层防护：① 同一账号禁止并发执行；② 听歌遇锁竞争自动等待 3 秒重试一次；③ 仍失败则标记 `待重试`，由定时任务当天自动重试（最多 3 次）。通常等待几分钟即可自动恢复。
+
+> 注：`30002` 在广告接口且无 `LOCK` 文案时表示「今日次数已用尽」（正常终态），代码已按错误文案区分处理。
+
+</details>
+
+<details>
+<summary><b>为什么默认关闭「执行前设备注册获取 dfid」？</b></summary>
+
+参考项目在签到链路中使用 `dfid = '-'` 即可稳定工作，默认关闭可减少一个可能受风控影响的失败点；如需更贴近真实客户端可在设置页自行开启。
+
+</details>
+
+### 部署与 KV 额度
+
+<details>
+<summary><b>免费版 Cloudflare Workers 与 KV 额度够用吗？</b></summary>
+
+完全够用。Cron 触发器在免费版可用；KV 免费额度为读 10 万/天、写/删/列各 1,000/天，按 5 个账号估算每天仅消耗约 55 次写（5.5%）和 650 次读（0.65%）。注意 Cloudflare 控制台网页操作与 `wrangler kv` 命令同样计入额度。
+
+</details>
+
+<details>
+<summary><b>迁移原有 KV 数据后账号列表为空？</b></summary>
+
+正式键名为带冒号的 `kg:accounts` / `kg:device` / `kg:settings` / `kg:logs`。若旧数据使用了下划线键名（如 `kg_accounts`），新版代码首次读取时会自动回退并迁移到正式键名，重新部署一次即可生效。可用以下命令核查现有键名：
 
 ```bash
 npx wrangler kv key list --namespace-id <你的 KV id> --remote
 ```
 
-若列出的是下划线键名，当前版本的代码会自动回退读取并迁移到正式键名，重新部署一次即可；
-也可以手动把值复制到 `kg:accounts` / `kg:device` / `kg:settings` / `kg:logs`。
+</details>
 
-**Q：接口返回 403「服务端未配置登录凭据」？**
-说明没有执行 `npx wrangler secret put ADMIN_PASSWORD`（`.dev.vars` 只在本地开发时生效，不会部署到线上）。
-设置后需要 `npm run deploy` 重新部署一次。
+<details>
+<summary><b>常见部署报错：403 凭据未配置 / 未绑定 KV / wrangler token 过期 / workers.dev 打不开 / KV 延迟</b></summary>
 
-**Q：部署后仍提示未绑定 KV？**
-检查 `wrangler.toml` 里的绑定名是否**严格等于** `KG_KV`（区分大小写），改好后重新 `npm run deploy`。
+- **403「服务端未配置登录凭据」**：`.dev.vars` 仅限本地开发生效，线上必须执行 `npx wrangler secret put ADMIN_PASSWORD` 后再部署。
+- **提示未绑定 KV**：检查 `wrangler.toml` 中 `binding` 是否严格等于 `KG_KV`（区分大小写）且 `id` 已替换为真实 32 位 ID。
+- **`wrangler` 提示 `auth token has expired`**：在交互式终端重新执行 `npx wrangler login`。
+- **`*.workers.dev` 打不开**：国内常见 DNS 污染，建议代理访问或绑定自定义域名。
+- **改了 KV 但页面还是旧数据**：Cloudflare KV 为最终一致，边缘缓存最长约 60 秒，稍等刷新即可。
 
-**Q：`workers.dev` 地址打不开？**
-`*.workers.dev` 在国内常被 DNS 污染。用代理访问，或在 Cloudflare 给 Worker 绑定自定义域名
-（**Worker → 设置 → 域和路由 → 添加自定义域**）。
-
-**Q：改了 KV 数据但页面还是旧的？**
-KV 是**最终一致**的，边缘缓存最长约 60 秒。等一分钟再刷新，或重新部署一次。
+</details>
 
 ---
 
@@ -593,18 +523,17 @@ KV 是**最终一致**的，边缘缓存最长约 60 秒。等一分钟再刷新
 
 ## 🙏 致谢
 
-本分支的上游链条（按时间顺序）：
+本分支的上游链条（按时间顺序）及参考项目：
 
 - [luckyyy60/auto-kgvip](https://github.com/luckyyy60/auto-kgvip)：原始项目（MIT）
-- [keyinyibeiwu/kgvip-worker](https://github.com/keyinyibeiwu/kgvip-worker)：本仓库的直接上游，
-  重做了后台登录与安全（TOTP / 邮箱验证码 / 恢复码 / PBKDF2 / 会话吊销），本分支完整保留了这些工作
+- [keyinyibeiwu/kgvip-worker](https://github.com/keyinyibeiwu/kgvip-worker)：本仓库直接上游，重做了后台登录与安全（TOTP / 邮箱验证码 / 恢复码 / PBKDF2 / 会话吊销），本分支完整保留
 - [fangjingjun/kg-qiandao](https://github.com/fangjingjun/kg-qiandao)：领取流程与部署思路来源
 - [MakcRe/KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)：酷狗接口与加密算法参考
-- [Ebony-Vinyl/EACbot](https://github.com/Ebony-Vinyl/EACbot)：概念版 VIP 领取/升级链路的参考实现
-- [hoowhoami/EchoMusic](https://github.com/hoowhoami/EchoMusic)：桌面版客户端推荐
+- [Ebony-Vinyl/EACbot](https://github.com/Ebony-Vinyl/EACbot)：概念版 VIP 领取/升级链路参考实现
+- [hoowhoami/EchoMusic](https://github.com/hoowhoami/EchoMusic)：桌面版酷狗概念版客户端推荐
 
 ## 📄 License
 
-[MIT](./LICENSE)
+[MIT](./LICENSE) · 更新记录见 [CHANGELOG.md](./CHANGELOG.md) · 参与贡献见 [CONTRIBUTING.md](./CONTRIBUTING.md) · 安全策略见 [SECURITY.md](./SECURITY.md)
 
-本分支同样以 MIT 发布，保留上游的版权声明。若你要基于本分支二次开发，请一并保留上述血缘说明。
+本分支同样以 MIT 协议发布并保留上游版权声明。基于本分支进行二次开发时，请一并保留上述血缘说明。
