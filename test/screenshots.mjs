@@ -50,7 +50,7 @@ const SHOTS = [
   { file: '03-qr-login.png', mode: 'qr', width: 1100, height: 820, title: '扫码登录' },
   { file: '04-sms-login.png', mode: 'sms', width: 1100, height: 880, title: '手机验证码登录' },
   { file: '05-logs.png', mode: 'logs', width: 1180, height: 820, title: '运行日志' },
-  { file: '06-settings.png', mode: 'settings', width: 1180, height: 1020, title: '全局设置与登录安全' },
+  { file: '06-settings.png', mode: 'settings', width: 1180, height: 1050, title: '全局设置与登录安全' },
   { file: '07-404.png', mode: '404', width: 1000, height: 700, title: '自定义 404' },
 ]
 

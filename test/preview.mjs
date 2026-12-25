@@ -185,6 +185,7 @@ const SETTINGS = {
   autoRefreshToken: true,
   catchUp: false,
   enableDeviceRegister: false,
+  enableAlertEmail: true,
 }
 
 const STUB = `

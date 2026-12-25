@@ -2,6 +2,28 @@
 
 遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## v0.4.0
+
+稳定性、安全与运维告警全面加固（零破坏性变更，完全兼容现有 KV 数据与部署方式）
+
+### 性能与密码学加固（适配 Workers Free 10 ms CPU 红线）
+
+- **消除会话鉴权的 PBKDF2 CPU 炸弹**：`isAuthenticated()` 改为优先走轻量 KV 校验 48 位十六进制会话令牌，未命中才回退口令校验；退出登录接口直接按会话格式删除，不再二次执行 `verifyPassword()`，把 PBKDF2 从 99.9% 的日常请求与 2 秒/30 秒轮询中彻底移出
+- **PBKDF2 迭代与 Pepper 优化**：新设置的面板口令改为 `25,000` 轮 PBKDF2-SHA256 + `SECRET_KEY` 服务端 pepper（稳守 Workers Free 10 ms CPU 预算），完全向后兼容读取历史 `100,000` 轮及更早 SHA-256 口令哈希
+- **KV 凭据升级 `v2:` HKDF + AES-256-GCM + AAD 信封**：账号 `token` / `vipToken` 与 TOTP 密钥按各自上下文派生独立子密钥并绑定 AAD，从密码学层面阻断跨账号/跨字段密文替换；完全向后兼容读取历史 `v1:` 密文并在写入时无感升级
+
+### 协议稳定性与配额保护
+
+- **全链路出站 `fetch()` 超时保护**：`kugouRequest`、Resend 验证码发信与告警发信统一挂载 `AbortSignal.timeout(10000)`，超时返回清晰提示，防止单条挂起连接拖死单次执行
+- **Token 失效单次自动续期自救**：`fetchUserDetail` 判失效时自动尝试单次受控 `loginByToken` 刷新，成功则回写新 token 并继续签到，仍失败才标为 `token_invalid`
+- **Cron 单轮 3 账号限流与无损延后**：`handleScheduled` 优先调度续跑/延后账号且单轮最多派发 3 个账号（超出部分写入 `deferredDate` 由 5 分钟后的下一轮 Cron 接力，即使未开补签也不漏签），避免撞上 Free 计划 50 次外部 `fetch()` 上限
+
+### 零噪音异常邮件告警与工程微调
+
+- **新增 `src/lib/notify.js` 异常告警模块**：日常成功零打扰，仅在 `token_invalid`（状态转换去重）、当日失败重试耗尽（同日去重）或概念版 VIP 剩余不足 48 小时且当日未领到（同日去重）时发信；优先支持 Cloudflare Workers Free 原生 `[[send_email]]`（零外部子请求消耗），自动回退复用 `RESEND_API_KEY` + 面板收码邮箱
+- **设置页与配置更新**：全局设置新增「异常邮件告警」开关（默认开启，未配发信通道时静默跳过）；`wrangler.toml` 升级 `compatibility_date` 至 `2026-12-01`，开启轻量 `[observability.logs]`（关闭 `invocation_logs` 降噪）并补充 `[[send_email]]` 示例注释
+- **测试**：离线测试 481 → **543** 项（新增 `test/notify.mjs` 29 项，并在 `store` / `panel-auth` / `api` / `checkin` / `ui` 补齐 33 项回归测试）
+
 ## v0.3.1
 
 Bug 修复 + 仓库工程化与文档修缮

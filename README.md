@@ -44,7 +44,7 @@ luckyyy60/auto-kgvip         (MIT，原始项目)
         ↓
 keyinyibeiwu/kgvip-worker    (重做后台登录与安全，v0.2.1)
         ↓
-Townrain/kgvip-worker-plus   (概念版 VIP 完整链路 + 时间漂移 + 隐蔽入口，v0.3.x)
+Townrain/kgvip-worker-plus   (概念版 VIP 完整链路 + 时间漂移 + 隐蔽入口 + 稳定性与告警加固，v0.4.0)
 ```
 
 本仓库基于 [keyinyibeiwu/kgvip-worker](https://github.com/keyinyibeiwu/kgvip-worker)（MIT），后者是 [luckyyy60/auto-kgvip](https://github.com/luckyyy60/auto-kgvip)（MIT）的下游分支。
@@ -66,7 +66,11 @@ Townrain/kgvip-worker-plus   (概念版 VIP 完整链路 + 时间漂移 + 隐蔽
 - **双版本独立解析与展示**：`busi_vip` 按 `product_type` 分别解析 `svip` / `tvip`，控制台以 `概念版 YYYY-MM-DD` 与 `畅听版 YYYY-MM-DD` 独立标签展示
 - **签到时间每日随机漂移**：基于 `FNV-1a(账号 ID | 日期 | 基础时间)` 在设定时间上每天随机偏移 ±N 分钟（默认 30，可设 0 关闭）——**同一天内恒定**（不重复触发 Cron）、**跨天必变**、**多账号独立**、且**夹取不跨越午夜**
 - **可选隐蔽入口（`ACCESS_PREFIX`）**：配置后仅 `/<前缀>` 可进入面板并签发 `HttpOnly; Secure; SameSite=Strict` Cookie，裸域名与其余路径一律返回无关键词 404；**不配置则默认关闭**，兼容直接部署
-- **完备的离线测试**：离线测试 **481 项**（上游 380 项 + 本分支新增 101 项），覆盖加密签名、面板鉴权、KV 加密与迁移、调度漂移、签到编排、前端交互、隐蔽入口与 API 回归，全程不联网
+- **稳定性、安全与异常告警加固（v0.4.0）**：
+  - 会话令牌优先走轻量 KV 鉴权（日常请求与轮询零 PBKDF2 开销），新口令改用 Workers Free 10 ms CPU 安全的 `PBKDF2 25k + SECRET_KEY pepper`；KV 凭据升级为 `v2:`（HKDF-SHA256 + AES-256-GCM + AAD 防跨账号密文替换，无缝兼容 `v1:`）
+  - 全部出站 `fetch()` 挂载 `AbortSignal.timeout(10000)`；token 失效时自动尝试单次 `loginByToken` 续期自救；Cron 单轮最多派发 3 个账号并无损延后至下一轮，确保不撞 Free 计划 50 次外部子请求上限
+  - **零噪音异常邮件告警**：日常成功不打扰，仅在登录失效自救失败、当日重试耗尽或概念版 VIP 剩余 < 48 小时未续上时去重发信，优先支持 Cloudflare Free 原生 `[[send_email]]`（零外链配额）并复用 Resend
+- **完备的离线测试**：离线测试 **543 项**（上游 380 项 + 本分支新增 163 项），覆盖加密签名、面板鉴权、KV 加密与迁移、调度漂移、签到编排、异常告警、前端交互、隐蔽入口与 API 回归，全程不联网
 
 > [!IMPORTANT]
 > `/youth/*` 接口族必须使用**标准 Android 签名**（`encryptType: 'android'`），不能使用概念版客户端的 `lite` 签名。
@@ -80,13 +84,14 @@ Townrain/kgvip-worker-plus   (概念版 VIP 完整链路 + 时间漂移 + 隐蔽
 | --- | --- | --- |
 | **核心签到** | 🎁 概念版 + 畅听版双版本 VIP | 听歌领取 + 官方月记录校验 + 概念版 VIP 自动升级 + 广告领取（默认 8 次）+ 双版本到期时间分别回写 |
 | **核心签到** | 🎲 每日时间随机漂移 | 设定时间 ±0~180 分钟每日确定性漂移，同日恒定、跨天必变、绝不跨午夜，面板直观显示「今日 HH:MM」 |
-| **核心签到** | ⏰ 定时调度与断点续跑 | Cron 每 5 分钟检查一次；受时间预算限制未领完的广告 / 未完成的升级自动标记 `待续跑` / `待升级` / `待重试` 续跑 |
-| **核心签到** | 🔄 Token 自动续期 | 每周日自动刷新一次 token（按日去重），亦支持单账号或全量手动续期 |
+| **核心签到** | ⏰ 定时调度与断点续跑 | Cron 每 5 分钟检查一次，单轮最多派发 3 账号（无损延后防撞 50 子请求上限）；未领完自动续跑 |
+| **核心签到** | 🔄 Token 自动续期与自救 | 每周日按日去重保活；签到检测 token 失效时自动尝试单次续期自救，亦支持手动续期 |
+| **告警运维** | 🔔 零噪音异常邮件告警 | 日常成功不打扰，仅在登录失效 / 重试耗尽 / VIP 临期 <48h 时去重发信（优先 Cloudflare 原生 `[[send_email]]`，其次 Resend） |
 | **账号管理** | 👥 多账号托管 | 账号存放在 Cloudflare KV，支持独立设置签到时间、启用/停用、自动识别 `老账号` / `新账号` |
 | **账号管理** | 📷 多方式登录接入 | 内置酷狗官方**扫码登录（推荐）**、**手机验证码登录**与 **Cookie 导入**（导入时自动校验 token） |
 | **控制台 UI** | 🖥 零依赖暗色单页控制台 | 单页扁平暗色 UI，零外部 CDN 依赖，桌面与手机浏览器均可用；带加载态、自定义 404 与 `robots.txt` |
 | **控制台 UI** | 📜 分步运行日志 | 保留最近 100 条执行记录（定时 / 手动 / 续期）与每一步酷狗原始错误码，便于排错 |
-| **安全防护** | 🔐 多通道登录与加密落盘 | TOTP 验证器 / 邮箱验证码 / PBKDF2 口令 / 一次性恢复码 + IP 失败锁定 + `SECRET_KEY` AES-GCM 加密 KV 敏感字段 |
+| **安全防护** | 🔐 多通道登录与加密落盘 | TOTP 验证器 / 邮箱验证码 / 25k Peppered PBKDF2 口令 / 恢复码 + 会话优先零慢哈希鉴权 + HKDF/AES-256-GCM（AAD）加密落盘 |
 | **安全防护** | 🕶 可选隐蔽入口 | 配置 `ACCESS_PREFIX` 隐藏登录页与全部 API，采用常数时间比较防时序侧信道 |
 | **成本控制** | 💰 免费额度友好 | 针对 Cloudflare KV 写额度优化：5 个账号约 **55 次写/天**（免费上限 1,000 次/天） |
 
@@ -210,11 +215,12 @@ npx wrangler deploy
 | 每周日自动刷新 token | 开启 | 北京时间周日自动续期一次（用 `lastRefreshDate` 去重） |
 | 错过时间自动补签 | 关闭 | 开启后，当天已过漂移后签到时间的账号会在后续 Cron 自动补跑 |
 | 执行前设备注册获取 dfid | 关闭 | 更贴近真实客户端，但默认与参考项目保持一致（`dfid = '-'`），减少额外风控失败点 |
+| 异常邮件告警 | 开启 | 仅在登录失效自救失败、当日重试耗尽或概念版 VIP 临期 <48h 时去重发信（未配置发信通道时静默跳过） |
 
 ### 定时调度与 KV 额度优化
 
 - **触发窗口**：Cron 每 5 分钟触发一次，命中「当前时间落在当日漂移后签到时间 ±5 分钟内且当天未完成」的账号，或带有 `pendingAds` / `pendingClaim` / `pendingConcept` 待办标记的账号。
-- **预算切分**：8 次广告 × 30 秒间隔约需 3.5 分钟，超过单次请求/后台存活时限；因此单次执行限定预算（Cron 2 分钟 / 手动 45 秒），未领完部分自动交由后续 Cron 续跑，彻底避免卡死在「执行中」。
+- **预算切分与 50 子请求安全帽**：8 次广告 × 30 秒间隔约需 3.5 分钟，单次执行限定预算（Cron 2 分钟 / 手动 45 秒），未领完部分自动交由后续 Cron 续跑；同时单次 Cron 最多派发 **3 个账号**（超出部分记录 `deferredDate` 无损延后至 5 分钟后的下一轮），避免并发撞上 Workers Free 单次 50 次外部 `fetch()` 上限，且全部出站请求均受 `10s` 超时保护。
 - **重试兜底**：同账号禁止并发（防 `30002 GET LOCK FIAL`），真实失败每天最多自动重试 3 次，总执行次数每天上限 20 次兜底。
 - **KV 写额度优化**（Cloudflare 免费档：读 10 万/天，写/删/列各 1,000/天）：
 
@@ -308,7 +314,8 @@ npm run screenshots   # 调用本机 Chrome / Edge 重新生成 screenshots/*.pn
 | `test/checkin.mjs` | 概念版月记录判定（`svip`/`tvip`/`297000`/`297002`/`51002`）、预算切分续跑、新老账号、并发锁 `30002`、周日续期去重 |
 | `test/ui.mjs` | jsdom 真实加载单页控制台：登录通道记忆、双版本 VIP 标签、今日漂移时间、待办标记、弹窗与设置交互、404 与 `robots.txt` |
 | `test/access-prefix.mjs` | `ACCESS_PREFIX` 未配置降级、裸域名 404、正确前缀签发 Cookie、常数时间防近似前缀枚举 |
-| `test/api.mjs` | `/api/status` 与 `package.json` 版本一致性、`POST /api/settings` 持久化 `timeDriftMinutes`、`/api/accounts` 漂移字段 |
+| `test/api.mjs` | `/api/status` 与 `package.json` 版本一致性、`POST /api/settings` 持久化、会话优先鉴权零 PBKDF2 开销 |
+| `test/notify.mjs` | 异常告警三类触发条件与去重、UID 脱敏、Cloudflare `[[send_email]]` / Resend 通道切换、签到端到端告警与 `kugouRequest` 超时保护 |
 
 静态预览支持 7 种模式（`console` | `login` | `404` | `qr` | `sms` | `settings` | `logs`）：
 
@@ -346,7 +353,8 @@ node test/preview.mjs ./preview-404.html 404
 │   │   ├── random.js           CSPRNG 随机数与 GUID 工具
 │   │   ├── bytes.js            UTF-8 / Hex / Base64 编码工具
 │   │   ├── request.js          酷狗 HTTP 请求组装与响应解析
-│   │   ├── secure.js           KV 敏感字段 WebCrypto AES-GCM 加密
+│   │   ├── secure.js           KV 敏感字段 HKDF + AES-256-GCM（AAD）加密（v2，兼容 v1）
+│   │   ├── notify.js           零噪音异常邮件告警（Cloudflare send_email / Resend）
 │   │   └── panel-auth.js       面板登录（TOTP / 邮箱 OTP / PBKDF2 / 恢复码 / 会话 / 限流）
 │   └── web/ui.js               零依赖图形化控制台、登录页与自定义 404
 ├── test/                       离线单元测试、线上联调、静态预览与截图生成脚本
