@@ -38,7 +38,7 @@
     "big-integer": "^1.6.52",
     "crypto-js": "^4.2.0",
     "jsdom": "^31.3.0",
-    "node-forge": "^1.4.5",
+    "node-forge": "^1.5.0",
     "wrangler": "^4.176.0"
   }
 }
